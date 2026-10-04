@@ -178,7 +178,7 @@ def register(mcp, get_ctx):
         rolling and healing separately, with no shared transaction. Upstream requires the
         character owner or DM and campaign assignment. index selects an array entry, not a
         dice count. Repeating spends again. Only the system is gated locally: there is no
-        reliable capability probe, and older servers may silently ignore this event.
+        v1.5.0 permits the owner or DM but never a spectator. There is no reliable capability probe, and older servers may silently ignore this event.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.

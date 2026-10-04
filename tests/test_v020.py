@@ -393,10 +393,11 @@ def test_character_validate_always_marked_unreliable(valid):
 @responses.activate
 def test_validation_errors_are_preserved():
     error = {"message": "Invalid character data", "validationErrors": [{"path": "hitDice.0.remaining", "message": "invalid"}]}
+    responses.get(BASE + "/api/characters/c", json={"character": {"data": {}}})
     responses.put(BASE + "/api/characters/c", status=400, json=error)
     out = build_tools(http_ctx())["character_update"]("c", {"name": "new"})
     assert not out["ok"] and out["data"]["upstream"] == error
-    assert len(responses.calls) == 1
+    assert len(responses.calls) == 2
 
 
 @responses.activate

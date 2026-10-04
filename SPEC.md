@@ -1,10 +1,10 @@
-# cozyvtt-mcp — SPEC v2 (v0.4.0, 2026-09-21)
+# cozyvtt-mcp — SPEC v2 (v0.5.0, 2026-10-04)
 
-A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI DM/KP to read and write game state through the API. Dual baselines: CozyVTT **v1.2.2 / v1.4.0**. This specification describes bridge behavior; when upstream v1.4.0 documentation and source disagree, the source takes precedence. The adaptation follows the R1 report, `cozyvtt-v1.4.0-adaptation.md`, sections 3–8 and 11, and the R2 HUMAN DECISIONS.
+A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI DM/KP to read and write game state through the API. Primary pinned baseline: CozyVTT **v1.5.0**. Historical offline evidence for v1.2.2/v1.4.0 remains; new compatibility claims are scoped to v1.5.0 contract review, offline tests, authenticated live reads, and passive WS state reads. Pinned upstream source takes precedence over documentation.
 
 ## 0. Project conventions and compatibility
 
-- Version: 0.4.0; tools: **41**; no redundant `saved_roll_get`.
+- Version: 0.5.0; tools: **41**; no redundant `saved_roll_get`.
 - Python ≥3.11, FastMCP stdio, requests + python-socketio; dependencies managed with uv.
 - One `COZYVTT_CAMPAIGN_ID`; all campaign-specific tools use this campaign. Document asset scopes may explicitly specify campaign_id; CAMPAIGN defaults to the current campaign when omitted.
 - The bridge handles API protocols and state transfer only. The caller calculates CoC success levels, SAN loss, healing, and other rules. The character's own gameSystem determines the sheet schema; the campaign system must not be used to rewrite character data.
@@ -13,6 +13,7 @@ A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI
 | CozyVTT baseline | Supported scope | Verification boundary |
 |---|---|---|
 | v1.2.2 | Retain the original 20 tools; read only the latest chat page unless the response supplies nextCursor; degrade new REST features based on precise errors | Old snapshots and existing offline regressions |
+| v1.5.0 | 41 tools; guarded character saves, role/deletion invalidation, and additive map/token events | Pinned source review, offline suite, authenticated live reads and passive WS state read (see Work report) |
 | v1.4.0 | 41 tools; Documents / Saved Rolls / DM transfer / Hit Dice / session history; cursor pagination | Source contracts + offline HTTP/WS mocks; no instance connection during this adaptation |
 
 Do not infer the version from an arbitrary 404, an empty list, or a WS timeout. New API capabilities in `campaign_get.features` default to `unknown`. Hit Dice is false outside DND_5E and remains unknown in DND_5E: passing the system gate does not establish that the server implements the event.
@@ -75,8 +76,8 @@ annotations, and names remain unchanged.
 - The Socket.IO handshake carries a URL-filtered session Cookie. The first WS tool call connects lazily, waits for namespace connect and server connected, sends `authenticate {campaignId}`, then waits for authenticated with the matching campaignId.
 - A single background worker handles reconnection; generation isolates callbacks from old connections. Send `initiative.request_state {}` after authentication.
 - In-memory ring buffer capacity: 500. Records are `{seq,ts,event,payload,generation}`. Preserve raw payloads; character.updated does not guarantee a character field.
-- Subscribe to chat.message, dice.rolled, dice.rolled.secret, map.changed, token.moved, initiative.state, session.started/paused/ended/resumed, character.hp.updated, plus **character.updated, campaign.dm.transferred, roster.updated, dice.historyCleared**.
-- Server error → `system.error`, preserving the original detail. Unauthorized, no longer a member, and not a member cancel authenticated and clear caches; ordinary business errors, such as invalid rolls, do not cancel authentication.
+- Subscribe to chat.message, dice.rolled, dice.rolled.secret, map.changed, token.moved, initiative.state, session.started/paused/ended/resumed, character.hp.updated, plus **character.updated, campaign.dm.transferred, roster.updated, dice.historyCleared, campaign.role.changed, map:settings:updated, token:appeared, token:disappeared**.
+- Server error → `system.error`, preserving the original detail. Unauthorized, no longer a member, not a member, and the exact deleted-campaign message cancel authenticated and clear caches; ordinary business errors, such as invalid rolls, do not cancel authentication.
 - `campaign.dm.transferred` clears Ctx role/system caches and updates the listener's known DM/PLAYER role for the current user. A successful REST transfer also clears caches rather than relying on a best-effort broadcast.
 - `Ctx.get_system()` caches lazily; `read_campaign()` updates role and system; token_move refreshes the role before writing. Cache reads do not hold locks during network I/O, avoiding deadlocks with WS callbacks.
 - WS writes may only return `{sent:true,confirmed:false,status:'pending',since,...}`. Nearby broadcasts are not correlated ACKs for a call. Read results and errors through events_poll; do not automatically replay writes.
@@ -90,7 +91,7 @@ annotations, and names remain unchanged.
 - Dice: 30/min/user. dice_roll queues calls serially with a minimum 2.1-second interval.
 - Document uploads and direct creation share an additional limit, default 30/min/user (configurable upstream via ASSET_UPLOAD_RATE_LIMIT). The instance determines upload size limits, defaulting to 50 MiB; the bridge does not treat this default as an immutable cap.
 - Saved Rolls: 50 per user per campaign. Creation is serialized within this bridge; the server validates expressions and enforces the quota. Cross-client races remain possible; the bridge does not promise a hard database constraint.
-- character_update serializes read–merge–write within this process. Upstream has no If-Match or atomic patch, so concurrent browser saves may still overwrite data.
+- character_update serializes read–merge–write within this process. When updatedAt is present, the v1.5.0 server guard rejects intervening changes; legacy responses without it remain unguarded. Concurrent clients outside the GET-to-PUT interval may still overwrite data.
 
 ## 4. Tool inventory (41 tools)
 
@@ -178,12 +179,12 @@ Older instances without nextCursor allow only the latest page. Subsequent cursor
 
 ### 4.5 Character, map, and session changes
 
-- character_get preserves unknown data fields. character_update allows only name/data/tokenImageUrl at the top level; sheet data must be an object. GET, recursively merge, then PUT; replace whole arrays and preserve explicit null. The server validates against the character's own system. Preserve complete 400 validationErrors; do not drop new fields and retry automatically.
+- character_get preserves unknown data fields. character_update allows only name/data/tokenImageUrl at the top level; sheet data must be an object. Every accepted patch GETs under the local lock, recursively merges sheet data when supplied, then PUTs once. Exact nonempty `updatedAt` is forwarded as the optimistic concurrency guard; a 409 is returned with diagnostics and is never retried. If the field is absent, the legacy unguarded path remains. This only guards edits after this tool’s GET, not stale intent from an earlier read. Parsed upstream validation may discard undeclared fixed-system fields even when the bridge preserves them outbound.
 - CoC conditions is an object. spellsAndMythos.cthulhuMythos and skills.cthulhuMythos.currentValue are independent and must not be synchronized implicitly. Pass appearance/notes/spells through unchanged. Keeper notes are visible to campaign members, not private fields.
 - Preserve legacy total and new die/maximum/remaining/class fields in DND data.hitDice arrays. Do not rewrite pool structures or use PUT to simulate spend.
-- character_validate always includes `validation_reliable:false` with the reason: the v1.4 route discards validation.success=false and may falsely report isValid=true; older-version reliability is unknown. Preserve upstream fields; only the owner can call it, and validation requires a fixed gameSystem.
+- character_validate always includes `validation_reliable:false` with the reason: v1.5.0 fixes the v1.4 validation.success=false handling defect; the bridge keeps the flag false because an unversioned running server cannot be attested. Preserve upstream fields; only the owner can call it, and validation requires a fixed gameSystem.
 - Character creation accepts name1..200 and optional complete data. GET roster after creation; skip assign if already assigned, otherwise use the original assign path. Failures include created/assigned/character and warn against duplicate creation.
-- token_add width/height are integers1..10; controlled_by → controlledBy. token_move requires a known DM/PLAYER role before writing and rejects SPECTATOR/unknown; the server then checks DM or controlledBy=current user. REST token updates do not guarantee broadcasts.
+- token_add width/height are integers1..10; controlled_by → controlledBy. token_move requires a known DM/PLAYER role before writing and rejects SPECTATOR/unknown; the server then checks DM or controlledBy=current user. On both REST and WS token.move, PLAYER must use the current campaign map; DM may use any map of this campaign. REST token updates do not guarantee broadcasts.
 - map_switch saves through REST, then sends WS map.change. persisted=true/broadcast_pending=true still does not confirm broadcast success. WS dispatch failure returns ok=false with persisted=true/broadcast_pending=false/confirmed=false; do not roll back or replay REST.
 - initiative_read(refresh=true) sends request_state and waits at most 2 seconds for a new event. A timeout means unknown state, not proof that combat has not started. refresh=false may return cached state marked stale.
 - session_manage end sends saveState/notes; pause/end first resolve activeSession.id. notes is limited to 2000 characters and visible to the whole campaign. Empty end notes do not clear existing content; session_notes_update clears notes when empty after trimming. Lists may include unfinished sessions; recap edits do not broadcast or end the session again.

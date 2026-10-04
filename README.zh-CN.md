@@ -68,10 +68,13 @@ token 数按 `bytes // 4` 估算，并非 tokenizer 实测。
 
 | cozyvtt-mcp | CozyVTT | 说明 |
 |---|---|---|
+| **0.5.0** | **v1.5.0**（`b03e287`） | 精确版本基线。Python 3.12.13 下离线 379 项通过（89 项适配 + 62 项冒烟助手 + 228 项历史回归）；已记录的 2026-10-04 15:44 CST DM 只读 REST/被动 WS 冒烟：16/16 项通过，含清理后的退出证据及实际退出码 0。部署版本身份由操作员确认。 |
 | **0.4.0** | **v1.2.2 / v1.4.0** | 双基线。工具集预设，加 `map_create`/`map_delete`/`token_delete`/`character_delete`。离线契约 228/228；`Dockerfile` 已在真 `python:3.12-slim` rootfs 内逐层校验并重放，空环境下可启动并列出 41 个工具。本版未做真实战役验证，也未构建 OCI 镜像（构建宿主没有 Docker daemon）。 |
 | **0.3.0** | **v1.2.2 / v1.4.0** | 双基线。参数描述、MCP annotations、容器镜像。离线 176/176；镜像已构建并空环境启动（37 工具）。未做真实战役验证。 |
 | **0.2.0** | **v1.2.2 / v1.4.0** | 双基线：保留原有工具；新 REST 路由在旧实例上明确降级报错。离线 176/176；v1.4.0 真实实例冒烟（读写＋Documents/Saved Rolls 往返）2026-09-17 通过。 |
 | 0.1.1 | v1.2.2 | 上一版，20 个工具 |
+
+已记录的 DM 冒烟使用 PREPARATION 状态的 `CALL_OF_CTHULHU_7E` 战役：22 次请求（1 次登录 + 21 次 GET）、1 个被动 WS 连接，仅发送 `authenticate` / `initiative.request_state`。未测试真实战役写入、并发冲突写入往返、多用户可见性或秘密骰接收者隔离。角色卡和文档检查因角色卡、可读文档均为零而跳过；场次、Saved Roll 和自定义生物列表为空。这是明确的版本绑定，不承诺 v1.5.x 或未来版本兼容；较早版本行仅保留历史证据。最终验证范围和限制见 [CHANGELOG](CHANGELOG.md#050--2026-10-04)。
 
 兼容表描述的是已支持的契约，不是推断的服务器版本。新功能在确认可用前一律报告 `unknown`；空列表或业务 404 不能作为路由不存在的证据。完整 41 工具契约见 [SPEC v2](SPEC.md)。
 
@@ -116,28 +119,28 @@ MCP client (stdio)
 
 - **Dice discipline**: rolls are generated and persisted by the server. Public results go to the table; reviewed v1.4.0 sends secret results to the roller and DMs. The bridge provides recent buffered events, not a durable roll-history query.
 - **规则在桥外**：技能检定、SAN 损失、伤害——由 agent/GM 计算，桥只做公证骰与写值。桥对规则系统无关。
-- `token_move` 走 REST PUT；服务器检查 DM/controlledBy 权限，桥额外拒绝旁观者。REST 落库不代表有 `map.changed` 广播。`map_switch` 先 REST 落库再显式发 WS `map.change`；WS 失败不影响已成功的 REST 结果，也绝不重放。
+- `token_move` 走 REST PUT；服务器检查 DM/controlledBy 权限，桥额外拒绝旁观者。 REST 与 WS `token.move` 使用相同的地图权限规则：PLAYER 必须使用战役当前地图，DM 可以使用本战役任意地图。REST 落库不代表有 `map.changed` 广播。`map_switch` 先 REST 落库再显式发 WS `map.change`；WS 失败不影响已成功的 REST 结果，也绝不重放。
 
 ## 结果与更新契约
 
 - `dice_roll`、`chat_send`、`token_hp_update`、`initiative_manage`、`character_hitdice_spend` 返回 `sent: true`、`confirmed: false`、`status: "pending"`。业务广播与 `system.error` 用 `events_poll` 读；不要盲目重放写操作。两条基线都没有关联 ACK。骰子可带 `purpose` 与 `character_name`（线上 `characterName`）用于 Custom Roll 展示。Hit Dice 的花费、骰骰、回血是三个独立操作，不是事务；旧服务器可能静默忽略花费事件。
 - `events_poll` 最早未读优先。保存 `next_seq` 作为下次 `since`；`latest_seq` 是其兼容别名。`high_water_seq` 是缓冲高水位，不是分页游标。注意检查 `gap`、`cursor_reset`、`has_more`、`connected`、`authenticated`。
-- `character_update(character_id, data={"data": {"hp": {"current": 5}}})` 先递归合并卡面字段再 PUT。未指定的字段保留；数组/标量整体替换，`null` 为显式置空。顶层字段为 `name`、`data`、`tokenImageUrl`。本桥进程内串行化更新；浏览器并发保存仍需上游乐观锁。
+- `character_update(character_id, data={"data": {"hp": {"current": 5}}})` 先递归合并卡面字段再 PUT。未指定的字段保留；数组/标量整体替换，`null` 为显式置空。顶层字段为 `name`、`data`、`tokenImageUrl`。每次更新都在进程锁内先读取，并在存在时原样发送 `updatedAt` 并发保护值。409 原样返回且不重试；时间戳缺失时保留旧版无保护路径。这只保护本工具 GET 后发生的并发修改，不保护更早读取形成的过期意图。上游解析校验可能丢弃固定系统未声明字段，即使桥在请求中保留这些字段。
 - `character_create` 先建卡、查 roster、确认未入列才 assign。assign 失败时错误信息带已建角色 ID：请在 UI 里 assign 该卡，别再建一张。CoC 的 conditions/Mythos/spells/appearance/notes 与 DND 的新旧生命骰字段在合并中都能存活；Keeper notes 对战役成员不保密。
 - `session_manage` 走 REST。pause/end 解析 `campaign.activeSession.id`；start 新建场次。end 接受 `notes`（≤2000 字，全战役可读）与 `save_state=true`。空 notes 不会清掉旧摘要；要清空用 `session_notes_update(session_id, notes="")`。`session_list` 的最近 50 条里可能含进行中场次。
 - Documents 的 scope 为 `USER`（个人）、`CAMPAIGN`、`GLOBAL`。`document_list` 过滤资产库；`campaign_document_list` 能发现被分享的私人文档。直接创建/编辑 txt/md 限 900 KiB UTF-8；文件上传走实例限额（默认 50 MiB）。PDF 内容不可编辑。unshare 只删一条 link，不能收回原生/global 来源的权限；`shared:false` 表示战役原生文档。删除会移除资产及其全部 links。
 - WS 重连使用最新的、按 URL 过滤的 Cookie，并在战役认证后主动请求当前先攻状态。远程部署请用 HTTPS。
 - `chat_read` 用 `limit` + `cursor` 分页：先读最新一页，再把返回的 `pagination.nextCursor` 原样作 `cursor` 传入；`nextCursor` 为 `null` 即到底。无游标元数据的旧实例只服务最新一页，并如实返回「此实例不支持可靠的历史游标分页；仅可读取最新一页。」而不会重复同一页。
 - 文档原文读取保留 MIME 与 ETag。文本返回 `{mime_type,etag,content}`；PDF 写入项目 `downloads/<document_id>.pdf` 并返回 `{mime_type,etag,file_path,file_size}`。传 `etag` 走 `If-None-Match`；304 返回 `{not_modified:true}` 供调用方复用已有内容。downloads 已 gitignore，上游删除不会清掉本地副本。
-- REST `401` 会使现有 WS 认证与战役缓存失效；失去战役成员资格会取消 WS 认证（而不是反复重连）。`campaign_transfer_dm` 会清角色/系统缓存；`character.updated`、`campaign.dm.transferred`、`roster.updated`、`dice.historyCleared` 会被缓冲供 `events_poll` 读取。
-- `character_validate` 始终附 `validation_reliable:false`：上游 v1.4.0 会丢弃校验失败并误报 `isValid:true`；旧服务器的可靠性未知。
+- REST `401` 会使现有 WS 认证与战役缓存失效；失去战役成员资格会取消 WS 认证（而不是反复重连）。`campaign_transfer_dm` 会清角色/系统缓存；`character.updated`、`campaign.dm.transferred`、`roster.updated`、`dice.historyCleared`、`campaign.role.changed`、`map:settings:updated`、`token:appeared`、`token:disappeared` 会被缓冲供 `events_poll` 读取。
+- `character_validate` 始终附 `validation_reliable:false`：CozyVTT v1.5.0 修复了 v1.4.0 的校验缺陷；因运行服务器可能未经版本确认，桥仍保留 false 标记。
 - `initiative_read(refresh=true)` 主动拉取最新状态，超时报告未知；REST 路径下 token 坐标是确定的。
 - 路由缺失型 404（上游原文恰好是 `The requested resource does not exist`）返回「当前 CozyVTT 实例未提供此功能；请升级到支持该功能的版本后重试。」；其他 404 返回「资源不存在或当前账号无权访问（HTTP 404）：<上游 message>」。错误 `data` 保留状态码与上游细节。向旧上传路由传 DOCUMENT 类型可能 400——原样返回该错误，不会换类型/scope 重试。
 
 ## 环境要求
 
 - Python ≥ 3.11
-- 一个 CozyVTT v1.2.2 或 v1.4.0 实例，以及你的账号在目标战役中拥有各工具所需权限
+- 一个 CozyVTT v1.5.0 实例（当前固定主基线），以及你的账号在目标战役中拥有各工具所需权限
 - [uv](https://docs.astral.sh/uv/)（推荐）或 pip
 
 ## 安装
@@ -151,8 +154,8 @@ uv sync   # 或: python -m venv .venv && .venv/bin/pip install fastmcp requests 
 ### Docker (stdio)
 
 ```bash
-docker build -t cozyvtt-mcp:0.4.0 .
-docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.4.0
+docker build -t cozyvtt-mcp:0.5.0 .
+docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.5.0
 ```
 
 Use `-i` to keep stdin open; MCP uses stdin/stdout, without a network port or TTY.
@@ -210,7 +213,7 @@ COZYVTT_SMOKE=1 COZYVTT_URL=... COZYVTT_EMAIL=... COZYVTT_PASSWORD=... \
 
 （`scripts/smoke_write.py` 会写聊天、一颗公骰和一颗暗骰——只在一次性测试战役里手动跑。它校验发送者与唯一 purpose；要证明玩家收不到暗骰，还需一个独立的玩家连接。）
 
-离线测试屏蔽 TCP，包含真实 FastMCP 内存与 stdio 检查，不需要战役凭证。对 v1.4.0 真实实例的集成验证已于 2026-09-17 完成（读写冒烟＋Documents、Saved Rolls 往返）。本地验证 venv 为 Python 3.12.13；Python 3.13 尚未验证。
+离线测试屏蔽 TCP，包含真实 FastMCP 内存与 stdio 检查，不需要战役凭证。已于 2026-10-04 对经确认的 v1.5.0 实例完成认证只读 REST 与被动 WS 状态读取；未执行战役写入或多用户隔离验证。v1.4.0 读写证据为历史记录。本地验证 venv 为 Python 3.12.13；Python 3.13 尚未验证。
 
 ## 排障
 

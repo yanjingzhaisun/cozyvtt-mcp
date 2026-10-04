@@ -14,6 +14,7 @@ LISTEN_EVENTS = [
     "token.moved", "initiative.state", "session.started", "session.paused",
     "session.ended", "session.resumed", "character.hp.updated",
     "character.updated", "campaign.dm.transferred", "roster.updated", "dice.historyCleared",
+    "campaign.role.changed", "map:settings:updated", "token:appeared", "token:disappeared",
 ]
 
 
@@ -109,7 +110,7 @@ class WSListener:
             self.last_error = str(data)
             self._append("system.error", {"detail": data, "generation": generation})
             invalid = any(s in self.last_error.lower() for s in
-                          ("unauthorized", "no longer a member", "not a member"))
+                          ("unauthorized", "no longer a member", "not a member", "this campaign was deleted"))
             if not self.authenticated or invalid:
                 self.authenticated = False
                 self.role = None
@@ -135,6 +136,15 @@ class WSListener:
                             self.role = "PLAYER"
                     if self.on_context_invalidated:
                         self.on_context_invalidated()
+                elif event == "campaign.role.changed":
+                    if (isinstance(data, dict) and data.get("campaignId") == self.campaign_id
+                            and isinstance(data.get("userId"), str) and data.get("userId")
+                            and isinstance(data.get("role"), str)
+                            and data.get("role") in {"DM", "PLAYER", "SPECTATOR"}):
+                        if self.authenticated and data["userId"] == self.user_id:
+                            self.role = data["role"]
+                        if self.on_context_invalidated:
+                            self.on_context_invalidated()
                 self._state.notify_all()
             sio.on(event, guarded(handler))
 

@@ -3,6 +3,34 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions follow semver.
 
+## [0.5.0] — 2026-10-04
+
+### Added
+
+- Pinned CozyVTT v1.5.0 bridge coverage for `campaign.role.changed`, `map:settings:updated`, `token:appeared`, and `token:disappeared` (19 broadcast subscriptions); a guarded read-only REST/passive-WS smoke helper.
+- Offline coverage for v1.5.0 payloads, nullable fields and exact error envelopes; a path-aware public-contract comparison covering parameter definitions, annotations and all preset memberships.
+
+### Changed
+
+- Every accepted `character_update` patch now GETs under the process lock before PUT and forwards the exact nonempty `updatedAt` guard when present. A 409 retains upstream diagnostics and is not retried. The guard covers this tool's GET→PUT interval only, not stale intent from an earlier read; a genuinely absent `updatedAt` retains the legacy unguarded path. Upstream parsed fixed-system sheet persistence can drop undeclared fields even when the bridge preserves them outbound.
+- Corrected map authorization guidance: on both REST and WS `token.move`, PLAYER must use the current campaign map while DM may use any map of this campaign. Other upstream control, plane and session-state checks still apply; REST token persistence does not confirm a broadcast. WS write receipts remain `sent:true,confirmed:false,status:"pending"`.
+- Refreshed permission, map/token projections and validation guidance. `character_validate` still reports `validation_reliable:false`; an unversioned deployment is not detected or attested by the bridge.
+- Declared exact CozyVTT **v1.5.0** (`b03e287`) as the primary tested baseline. v1.2.2/v1.4.0 rows remain historical; this is an explicit version pin, not a v1.5.x or future-compatibility promise.
+
+### Fixed
+
+- Campaign role changes and deleted-campaign WS errors invalidate cached authority. Matching role events with malformed list/dict role values remain buffered and notified without raising or overwriting authority.
+- `character_create` now preserves upstream status/error details when roster assignment fails after creation, alongside the partial-created diagnostic; callers are warned not to create the character again.
+- The smoke helper contains startup/login/read/cleanup failures and inherited authentication logs, validates native response shapes, and makes failed/inconclusive mandatory state comparisons or teardown return non-zero. Sanitized artifacts are written after observed cleanup. Its single-login/single-connection guards apply only to the helper.
+- Corrected the offline schema checker from 37 to 41 tools.
+
+### Verified
+
+- **379 offline tests passed on Python 3.12.13**: 228 historical baseline + 89 adaptation cases in `tests/test_v050.py` + 62 helper cases in `tests/test_smoke_v150.py`. No failures, errors or skips. All 41 tools, 100 parameters, schemas/defaults/required fields/four annotations and preset memberships remain structurally unchanged: all41/play20/docs9/roster7/macros4/admin1. Structural digest: `57617111379c94cf96d64a217ec8914ccf8002ec42a737f76e3320b0c59ea352`; the path-aware comparison also passes. Schema coverage is 100/100 parameter descriptions, 41/41 annotations and 41/41 minimum description lengths.
+- Pinned v1.4.0→v1.5.0 REST documentation: 153→154 operations (one added, none removed); WS directional inventory: 85→90. These inventory counts are not new bridge tool counts.
+- Recorded live smoke on **2026-10-04 15:44 CST**: DM, `CALL_OF_CTHULHU_7E`, PREPARATION; 22 requests (one login POST + 21 GETs), one passive WS connection, only `authenticate` and `initiative.request_state` emits; **16/16 checks**. Campaign id/status/currentMapId/roster ids compared equal before/after. Post-cleanup worker termination, socket/session closure and process exit 0 were recorded, with the observed exit matching the artifact. Deployment identity is **operator-attested**, not probe-discovered; `/health` is reachability evidence only.
+- **Limits:** no live campaign writes, conflict-write roundtrip, multi-user visibility or secret-recipient isolation testing. Optional character/document checks were skipped because the campaign has zero character sheets and zero readable documents. Sessions, Saved Rolls and custom creature results were empty; passing their list envelopes does not verify nonempty or write behavior. The recorded helper run does not verify every tool, full production lifecycle/reconnect behavior, or other-client absence. No new live run or container build was performed during release preparation.
+
 ## [0.4.0] — 2026-09-21
 
 ### Added

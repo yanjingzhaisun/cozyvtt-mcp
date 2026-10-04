@@ -1,0 +1,1587 @@
+[
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List native and shared documents visible in the configured campaign.\nUse document_list for asset-library filters and document_read for content.\nRead-only for members. shared=false identifies a native document without a separate\nlink to revoke; document_unshare cannot remove that source of access.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "campaign_document_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read campaign identity, role, health, current map, and capability evidence.\nUse this for orientation; use map_list for all maps and session_list for sessions.\nRead-only for campaign members; /health reachability is not feature support, and\nunprobed capabilities remain unknown. Repeating reads does not change game state.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "campaign_get",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Transfer the campaign DM role to an existing member, or reclaim it as owner.\nUse campaign_get to inspect current role/ownership first. Upstream permits DM,\nowner, or admin; owner reclaim uses the owner's own ID. The old DM becomes PLAYER,\nownerId stays unchanged, and local role/system caches are invalidated after success.\nDo not simulate this with separate role edits. Role changes and broadcasts are not\nguaranteed idempotent; inspect campaign_get before considering another transfer.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "user_id": {
+          "description": "Existing campaign member UUID to become DM; the owner passes their own user UUID to reclaim the role.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "name": "campaign_transfer_dm",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Create a character sheet and ensure it appears in the current campaign roster.\nUse character_update for an existing sheet and token_add to place a linked token;\ncreation does not place one. Campaign gameSystem determines the initial schema;\nupstream validates membership and sheet data. Do not trust character_validate as a\nsave gate. After POST, the bridge reads the roster and assigns only if not found.\nThis is not atomic or idempotent: assignment failure returns ok=false with the\ncreated character ID in data; missing ID means creation status is unknown. Inspect\nthe roster/UI and recover the existing sheet instead of creating a duplicate.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional initial sheet-field object for the campaign system, not a nested request patch; null omits it and lets upstream choose defaults."
+        },
+        "name": {
+          "description": "New sheet display name, 1..200 characters; passed without trimming.",
+          "type": "string"
+        },
+        "token_image_url": {
+          "default": "",
+          "description": "Optional artwork URL for the sheet; empty string omits it. This does not create a map token.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "name": "character_create",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Delete a character sheet permanently (owner only).\nUse character_get to inspect the sheet first and character_update to edit it;\nuse token_delete to remove only a placed map token. This deletes the sheet\nitself, not just its campaign assignment. DM authority alone does not grant\ndeletion rights. It has no undo tool and does not remove map tokens. Repeating\nleaves the sheet absent but may return a not-found error. Returns upstream\n{message} in data; REST permission and resource errors retain diagnostics.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Character sheet ID owned by the authenticated user; not a map token ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character_id"
+      ],
+      "type": "object"
+    },
+    "name": "character_delete",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read a full character sheet by ID, preserving unknown fields.\nUse character_list to discover roster IDs and character_update to patch a sheet.\nUpstream allows the owner or campaign members to read; keeper data.notes are not\nprivate DM fields. Interpret data using the character's own gameSystem, preserving\nCoC fields and DND hitDice structures. Repeated reads do not alter the sheet.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Existing character ID, normally discovered with character_list; the sheet may use its own gameSystem.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character_id"
+      ],
+      "type": "object"
+    },
+    "name": "character_get",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Spend one remaining use from a DND_5E character's Hit Dice pool through WS.\nUse character_get to inspect pools first; dice_roll and token_hp_update perform\nrolling and healing separately, with no shared transaction. Upstream requires the\ncharacter owner or DM and campaign assignment. index selects an array entry, not a\ndice count. Repeating spends again. Only the system is gated locally: there is no\nreliable capability probe, and older servers may silently ignore this event.\nReturns sent:true,confirmed:false,status:\"pending\" inside data: dispatch is not a business ACK.\nRead events_poll for results/system.error and inspect state before further action; never blindly\nresend.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Campaign-assigned DND_5E sheet ID whose Hit Dice pool is spent; not a map token ID.",
+          "type": "string"
+        },
+        "index": {
+          "description": "Zero-based integer >=0 selecting an entry in sheet data.hitDice; inspect character_get for valid pools and remaining uses.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "character_id",
+        "index"
+      ],
+      "type": "object"
+    },
+    "name": "character_hitdice_spend",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List the configured campaign roster to discover character IDs and assignments.\nUse character_get for one full sheet or character_create to add a sheet.\nRead-only for campaign members; no creation or roster changes occur on repeat calls.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "character_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Patch an existing sheet while preserving unspecified fields (owner or campaign DM).\nUse character_get first; use token_hp_update for a signed HP change and character_create\nfor a new sheet. data is a request-field object, e.g. {\"data\":{\"hp\":{\"current\":5}}}.\nOnly name/data/tokenImageUrl are allowed at the top level. Nested data dictionaries\nmerge recursively after a GET; arrays/scalars replace whole values and null is an\nexplicit value, not deletion. The caller calculates rules values using the sheet's\nown gameSystem. Updates are locked only within this process; concurrent browser\nsaves may be lost. Reapplying values is stable absent concurrent edits, but upstream\nupdate side effects are not guaranteed idempotent. REST errors retain diagnostics.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Existing sheet ID to modify; upstream enforces owner or campaign DM access.",
+          "type": "string"
+        },
+        "data": {
+          "additionalProperties": true,
+          "description": "Nonempty request patch containing only name, data, tokenImageUrl. Sheet changes go inside data as an object; arrays replace, null is explicit.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "character_id",
+        "data"
+      ],
+      "type": "object"
+    },
+    "name": "character_update",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read upstream validation diagnostics for an owned character with a fixed gameSystem.\nUse character_get to inspect fields; do not use this as a reliable save gate.\nv1.4.0 ignores validation failures, so isValid=true does not prove validity;\nolder-version reliability is unknown. Always adds validation_reliable=false and\nvalidation_note. Owner-only upstream read; repeating it does not repair or save data.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Existing character ID owned by the authenticated user; fixed-system validation is required upstream.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character_id"
+      ],
+      "type": "object"
+    },
+    "name": "character_validate",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read persisted campaign messages with opaque cursor pagination.\nUse chat_read for narration history; use events_poll for dice results and live events.\nRead-only for campaign members. Start without a cursor, then pass nextCursor unchanged;\nstop at null. Older servers support only the latest page and reject cursor history.\nDICE_ROLL entries are excluded. Repeated reads do not consume messages.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opaque pagination.nextCursor from the previous response; null starts with the latest page. Do not construct cursors or offsets."
+        },
+        "limit": {
+          "default": 20,
+          "description": "Page size, 1..100 messages; defaults to 20.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "chat_read",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Post one campaign chat message as narration or player dialogue.\nUse chat_read to inspect history; use dice_roll for dice, not chat text pretending\nto be a roll. Authenticated campaign membership is required; type is a message\ncategory, not a role grant. Upstream campaign chat cooldown may reject messages.\nCreates a new message on each accepted send; do not retry blindly.\nReturns sent:true,confirmed:false,status:\"pending\" inside data: dispatch is not a business ACK.\nRead events_poll for results/system.error and inspect state before further action; never blindly\nresend.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "Nonblank message text, at most 2000 characters; whitespace is preserved when sent.",
+          "type": "string"
+        },
+        "type": {
+          "default": "DM",
+          "description": "Message category: DM (default narration) or PLAYER. This does not change the authenticated role.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "chat_send",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Search library templates for later placement with token_place_creature.\nUse character_list for campaign character sheets; this does not create either a\ncharacter or a token. Read-only for campaign members. Explicit srd requires DND_5E;\ncustom works across systems. Empty source searches both in DND_5E and custom otherwise.\nSearch, challenge rating and offset are forwarded; limit is capped at 100 without\nlocal lower-bound validation. Repeating a search leaves the library unchanged.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "cr": {
+          "default": "",
+          "description": "Challenge-rating filter passed as text, for example 1/2 or 3; empty omits it. Applicability is upstream-defined.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "description": "Requested page size, normally 1..100; defaults to 20. Values above 100 are capped; other validation is upstream.",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Number of search results to skip, normally >=0; defaults to 0. Forwarded without local range validation.",
+          "type": "integer"
+        },
+        "search": {
+          "default": "",
+          "description": "Name/search filter passed upstream; empty string omits the filter.",
+          "type": "string"
+        },
+        "source": {
+          "default": "",
+          "description": "srd or custom (case-insensitive); empty chooses both for DND_5E and custom for other or flexible campaigns.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "creature_search",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Roll server-authoritative dice and publish the result to the permitted audience.\nUse saved_roll_list for stored expressions; saving a macro does not execute it.\nAuthenticated campaign users may roll. Public rolls broadcast to the campaign;\nv1.4.0 secret rolls go to the roller and DMs, not exclusively to DMs if a player rolls.\nEach send creates a new roll; never retry on missing results. Calls queue with a\n2.1-second minimum between actual sends; upstream allows 30 rolls/minute/user.\nThe bridge performs no random generation or rules calculations.\nReturns sent:true,confirmed:false,status:\"pending\" inside data: dispatch is not a business ACK.\nRead events_poll for results/system.error and inspect state before further action; never blindly\nresend.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional display attribution (wire characterName), not a character ID or permission credential; null omits it."
+        },
+        "expression": {
+          "description": "Server-parsed dice expression, e.g. 1d20+5, 2d6, or 4d6kh3; invalid syntax is reported asynchronously.",
+          "type": "string"
+        },
+        "is_secret": {
+          "default": false,
+          "description": "False publishes to the campaign; true requests secret delivery to the roller and DMs (wire field secret).",
+          "type": "boolean"
+        },
+        "purpose": {
+          "default": "",
+          "description": "Optional broadcast label explaining the roll; empty string omits it, without changing dice calculation.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "type": "object"
+    },
+    "name": "dice_roll",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Create a new txt/md document from inline content through REST.\nUse document_upload for PDF or larger local files, and document_update to replace\nexisting text. Name and description are trimmed; content preserves whitespace.\nUSER is personal, CAMPAIGN requires its DM, and GLOBAL rights are enforced upstream.\nEach accepted call creates a separate asset. Content is capped at 900 KiB UTF-8;\nupstream JSON limits also apply. Upload/create share a default 30 requests/minute/user limit.\nCreation does not separately link a personal asset; use document_share for that.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "campaign_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit campaign ID; null uses the configured campaign when scope=CAMPAIGN, otherwise omits the field. If supplied, it is forwarded for any scope."
+        },
+        "content": {
+          "description": "Complete text, including empty text, at most 900 KiB UTF-8; rejects C0/DEL controls except TAB/LF/FF/CR.",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional metadata, trimmed to at most 1000 characters; null omits it."
+        },
+        "format": {
+          "description": "Text representation: txt or md; PDFs require document_upload.",
+          "enum": [
+            "txt",
+            "md"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "description": "Asset title, trimmed to 1..200 characters.",
+          "type": "string"
+        },
+        "scope": {
+          "default": "USER",
+          "description": "Visibility/ownership scope: USER (default personal), CAMPAIGN, or GLOBAL; upstream enforces creation rights. CAMPAIGN uses campaign_id.",
+          "enum": [
+            "USER",
+            "CAMPAIGN",
+            "GLOBAL"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "format",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "document_create",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Delete a document asset and all of its share links.\nUse document_unshare to remove only one campaign link and document_read to inspect\ncontent first. Upstream enforces uploader/DM/admin permissions according to scope.\nDeletion is destructive; local downloaded copies remain. Repeating leaves the asset\nabsent but can return a not-found error. This tool does not offer an undo operation.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "description": "Document asset ID to remove globally, including all campaign sharing links; not a single link ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "type": "object"
+    },
+    "name": "document_delete",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List document assets with scope, search, and page filters.\nUse campaign_document_list to discover personal documents shared into this campaign;\nuse document_read for content. Read-only; upstream filters by access. USER restricts\nto personal assets (including an explicit current-user filter for admins); null scope\nleaves filtering to upstream. Repeated listing does not consume or modify assets.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "campaign_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit campaign ID; null uses the configured campaign when scope=CAMPAIGN, otherwise omits the field. If supplied, it is forwarded for any scope."
+        },
+        "limit": {
+          "default": 50,
+          "description": "Assets per page, integer 1..100; defaults to 50.",
+          "type": "integer"
+        },
+        "page": {
+          "default": 1,
+          "description": "One-based page number, integer >=1; defaults to the first page.",
+          "type": "integer"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "USER",
+                "CAMPAIGN",
+                "GLOBAL"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional USER/CAMPAIGN/GLOBAL filter; null leaves scope unspecified. USER means current-user personal assets."
+        },
+        "search": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional search text passed upstream; null omits the filter, empty text is sent explicitly."
+        }
+      },
+      "type": "object"
+    },
+    "name": "document_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read an accessible document as text or a local binary download.\nUse document_list/campaign_document_list to discover IDs; use document_update to\nreplace txt/md content. Upstream checks asset visibility, including shared access.\nDoes not modify upstream data, but binary reads atomically replace downloads/<id>.pdf\n(or .bin) locally; readOnlyHint refers to the upstream resource. Text returns\nmime_type/etag/content. Binary returns mime_type/etag/file_path/file_size, never inline\nbytes. Pass etag unchanged for a conditional read: 304 returns not_modified=true\nwithout content, so retain your cached copy. Repeated reads may refresh the local file.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "description": "Document asset ID; only ASCII letters, digits, underscores, and hyphens are accepted because it also names a local file.",
+          "type": "string"
+        },
+        "etag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Previous response ETag, passed unchanged as If-None-Match; null requests content without a cache condition."
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "type": "object"
+    },
+    "name": "document_read",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Link a shareable document asset into the configured campaign (DM only).\nUse campaign_document_list to inspect existing links, or document_upload to create\nan asset first. Upstream validates asset ownership, UUID, and sharing rights.\nSharing broadens access without copying the asset. Duplicate-link behavior is\nupstream-controlled; do not assume retries are idempotent. Use document_unshare\nto revoke this link, not document_delete, which removes the asset everywhere.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "description": "Shareable DOCUMENT asset UUID, not a local filename; must satisfy upstream ownership/scope checks.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "type": "object"
+    },
+    "name": "document_share",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Remove one document share link from the configured campaign (DM only).\nInspect campaign_document_list first: shared=false denotes a native document with\nno separate link to revoke. Use document_delete only to delete the asset everywhere.\nThis leaves the asset, other links, local downloads, and GLOBAL/native read access\nintact. Repeating removes no additional link but may return a not-found error.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "document_id": {
+          "description": "Document asset ID with an explicit share link in this campaign; native documents cannot be unshared this way.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id"
+      ],
+      "type": "object"
+    },
+    "name": "document_unshare",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Replace an entire txt/md document's content (uploader/admin only).\nUse document_read first to avoid losing text; use document_create for a new asset or\ndocument_upload for PDF. This is replacement, not merge-patching, and cannot edit\nPDF content. Empty content clears the text. Repeated writes can update metadata or\nnotifications; no full-operation idempotency is promised. Returns upstream REST data.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "content": {
+          "description": "Complete text, including empty text, at most 900 KiB UTF-8; rejects C0/DEL controls except TAB/LF/FF/CR.",
+          "type": "string"
+        },
+        "document_id": {
+          "description": "Existing editable text document asset ID, not a share-link ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "document_id",
+        "content"
+      ],
+      "type": "object"
+    },
+    "name": "document_update",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Upload an existing local PDF/txt/md file as a document asset using multipart REST.\nUse document_create for inline text, or document_share to link an existing asset.\nReads the MCP server/container filesystem; client-local paths must be mounted.\nCreates an asset on each accepted call, so retries may duplicate it. Scope controls\naccess: CAMPAIGN requires that campaign's DM; other scope rights are upstream-enforced.\nThe server checks signatures and its size cap (default 50 MiB), with a shared\nupload/create limit of 30/minute/user by default. A 400 is preserved without fallback upload.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "campaign_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Explicit campaign ID; null uses the configured campaign when scope=CAMPAIGN, otherwise omits the field. If supplied, it is forwarded for any scope."
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional asset metadata text; null omits it. Upstream validates upload metadata."
+        },
+        "file_path": {
+          "description": "Existing .pdf/.txt/.md path on the MCP server filesystem; ~ is expanded. Container users must mount the file.",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional asset display name; null omits it so upstream uses its upload default."
+        },
+        "scope": {
+          "default": "USER",
+          "description": "Visibility/ownership scope: USER (default personal), CAMPAIGN, or GLOBAL; upstream enforces creation rights. CAMPAIGN uses campaign_id.",
+          "enum": [
+            "USER",
+            "CAMPAIGN",
+            "GLOBAL"
+          ],
+          "type": "string"
+        },
+        "tags": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional tag strings joined by commas for multipart upload; null omits tags, while [] sends an empty field."
+        }
+      },
+      "required": [
+        "file_path"
+      ],
+      "type": "object"
+    },
+    "name": "document_upload",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read buffered campaign events and asynchronous write errors without consuming them.\nUse after WS writes; use chat_read for persisted chat history. May connect WS lazily,\nbut does not change game state. Returns earliest seq > since first; advance using\nnext_seq (latest_seq is its alias), not high_water_seq. Check gap for eviction from\nthe 500-event buffer, cursor_reset after process restart, and has_more for pagination.\nInspect system.error and relevant state to assess pending writes; broadcasts are not\ncorrelated ACKs. Buffered events remain available on connection failure, marked stale;\nthis is not durable dice history. Repeated reads can include newly arriving events.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "limit": {
+          "default": 100,
+          "description": "Maximum events per page, 1..500; defaults to 100. Continue with next_seq when has_more is true.",
+          "type": "integer"
+        },
+        "since": {
+          "default": 0,
+          "description": "Last next_seq received, integer >=0; 0 starts at the oldest retained event. A cursor beyond this process resets to 0.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "name": "events_poll",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Modify campaign combatants, initiative values, order, or combat lifecycle.\nUse initiative_read for current state and events_poll for results/errors. Structural\nactions are DM-only; v1.4.0 also permits a controlling player to roll for an already\nadded token before combat, subject to upstream checks. Older permission behavior\nis unverified. Actions may remove entries, clear state, reroll, or advance turns;\nthe combined tool is not idempotent.\nadd needs token_id/map_id; remove needs token_id; set needs token_id/map_id/value;\nreorder needs ordered_token_ids; start/next/end need only action. roll needs token_id\nand map_id and is gated to DND_5E/PATHFINDER_2E/SHADOWRUN_6E. The server derives\nsystem rolls; expression is a DM fallback, not a guaranteed override. CoC7e uses\nDEX ordering: use add/start or set. The dice_roll 2.1-second queue does not wrap\ninitiative_manage; do not assume it throttles initiative rolls.\nReturns sent:true,confirmed:false,status:\"pending\" inside data: dispatch is not a business ACK.\nRead events_poll for results/system.error and inspect state before further action; never blindly\nresend.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "One of add, remove, roll, set, reorder, start, next, end; case-insensitive. Determines required companion parameters.",
+          "type": "string"
+        },
+        "character_name": {
+          "default": "",
+          "description": "Optional display label passed only for roll; empty omits it and does not affect permissions.",
+          "type": "string"
+        },
+        "expression": {
+          "default": "",
+          "description": "Optional roll fallback for a DM when system derivation has no value; empty uses the server default. Ignored outside roll.",
+          "type": "string"
+        },
+        "map_id": {
+          "default": "",
+          "description": "Map containing the token; required for add/roll/set, otherwise unused (empty default).",
+          "type": "string"
+        },
+        "ordered_token_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Nonempty ordered list of combatant token IDs for reorder; overrides value ordering. Null is appropriate for other actions."
+        },
+        "token_id": {
+          "default": "",
+          "description": "Token to add/remove/roll/set; required for those actions. Empty default is appropriate for reorder/start/next/end.",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Manual initiative number required for set; null means unspecified. Other actions ignore it."
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "initiative_manage",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "Read initiative state without changing turn order or advancing combat.\nUse initiative_manage to modify combat and events_poll for broadcast history.\nCampaign members may read. By default, request a new WS state and wait up to two\nseconds; timeout returns state=null/stale=true, not proof that combat is inactive.\nrefresh=false reads the current connection's cache and marks it stale. Repeated\nrequests do not change initiative; WS authentication is still required.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "refresh": {
+          "default": true,
+          "description": "True requests and waits for fresh state; false uses cached state, which may be absent or stale.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "name": "initiative_read",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Create a campaign map using existing image assets (DM only).\nUse map_list to inspect existing maps and map_switch to activate one; creation\ndoes not switch the current map. This creates a map with empty tokens and\nannotations, not an uploaded image. Upstream checks image access and normalizes\nasset URLs. Each accepted call creates another map; do not blindly retry an\nuncertain result. Returns upstream {map} in data without a broadcast receipt.\nREST validation and permission errors retain upstream diagnostics.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "grid_size": {
+          "default": 50,
+          "description": "Positive integer pixels per grid square; defaults to 50.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "height": {
+          "description": "Map height as a positive integer, in grid units.",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "image_url": {
+          "description": "Existing map image asset ID or URL; upstream checks asset access. No file upload.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Nonblank display name for the new map; upstream trims it.",
+          "type": "string"
+        },
+        "spirit_layer_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional existing spirit-layer image asset ID or URL; null omits it."
+        },
+        "width": {
+          "description": "Map width as a positive integer, in grid units.",
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "image_url",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "name": "map_create",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Delete a campaign map and its stored tokens and map state (DM only).\nUse map_list to inspect maps first; use map_switch to select another current map\nbefore deletion. Upstream rejects deletion of the current map with HTTP 400.\nUse token_delete to remove only one token instead of the entire map. Deletion\nis destructive and has no undo tool. Repeating leaves the map absent but may\nreturn a not-found error. Returns upstream {message} in data without a broadcast\nreceipt; REST permission and resource errors retain upstream diagnostics.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "description": "Map ID in the configured campaign to delete; must not be the current map.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_id"
+      ],
+      "type": "object"
+    },
+    "name": "map_delete",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List maps accessible in the configured campaign to choose a map ID and inspect dimensions.\nUse map_switch to activate one; listing does not switch maps or place tokens.\nRead-only for campaign members; repeated calls leave game state unchanged.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "map_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Set the current campaign map through REST, then notify via WS map.change (DM only).\nUse map_list to choose an existing map; token_move changes a token, not the active map.\nREST persistence and WS dispatch are separate: persisted=true does not prove clients\nreceived the change. A WS failure returns ok=false with data.persisted=true; do not\nreplay or roll back the saved change. Broadcast receipt remains sent=true,\nconfirmed=false,status=\"pending\"; inspect events_poll for results/errors, not an ACK.\nRepeating may repeat notifications even when the current map is already correct.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "description": "Existing map ID in the configured campaign, obtained from map_list; becomes the active map for the table.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_id"
+      ],
+      "type": "object"
+    },
+    "name": "map_switch",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Save a private dice-expression macro for the current user and campaign.\nUse dice_roll to execute an expression; use saved_roll_update to edit an existing\nmacro without creating another. Members manage only their own macros. The server\nparses expressions and limits each user to 50 per campaign. Creation is serialized\nonly within this process; each accepted call may create another macro. No dice are\nrolled and no campaign-visible message is sent by this tool.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expression": {
+          "description": "Saved dice expression, trimmed to 1..200 characters; upstream parses it without rolling.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Macro display label, trimmed to 1..60 characters.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "expression"
+      ],
+      "type": "object"
+    },
+    "name": "saved_roll_create",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Delete your Saved Roll from the configured campaign.\nUse saved_roll_list to identify it or saved_roll_update to change it without deletion.\nAny member may delete their own macro; cross-user/cross-campaign access returns 404.\nDestructive to the macro only, not roll history. Repeating leaves it absent but may\nreturn a not-found error; it does not roll dice.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "macro_id": {
+          "description": "Saved Roll ID owned by the authenticated user in the configured campaign; other users/campaigns are inaccessible.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "macro_id"
+      ],
+      "type": "object"
+    },
+    "name": "saved_roll_delete",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List complete Saved Roll macros owned by the current user in this campaign.\nUse dice_roll with a returned expression to execute it, or saved_roll_update to edit.\nRead-only for campaign members; no individual get is needed and no dice are rolled.\nRepeating the list does not consume macros.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "saved_roll_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Change the name or expression of your Saved Roll in this campaign.\nUse saved_roll_list to find its ID; use dice_roll to execute it. Supply at least one\nfield; null leaves that field unchanged. Upstream validates expressions and enforces\nper-user/per-campaign ownership. Replacing values does not roll dice; repeated writes\nmay change update metadata, so full-operation idempotency is not guaranteed.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "expression": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replacement expression, trimmed to 1..200 characters and parsed upstream; null preserves it. At least one field is required."
+        },
+        "macro_id": {
+          "description": "Existing Saved Roll ID owned by the current user in this campaign.",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Replacement display label, trimmed to 1..60 characters; null preserves it. At least one of name/expression is required."
+        }
+      },
+      "required": [
+        "macro_id"
+      ],
+      "type": "object"
+    },
+    "name": "saved_roll_update",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": true,
+      "title": null
+    },
+    "description": "List this campaign's latest 50 sessions in descending sessionNumber order,\nincluding active sessions. Use session_manage for lifecycle changes and\nsession_notes_update for recaps. Read-only for members; notes are shared with all\nmembers, and repeated reads do not end or resume sessions.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "name": "session_list",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Start, pause, or end a campaign session through REST (DM only).\nUse session_list to inspect history and session_notes_update to edit or clear a\nrecap without another lifecycle transition. start creates a session; pause/end\nresolve campaign.activeSession.id and fail if none exists. Lifecycle changes are\nnot guaranteed idempotent: do not repeat start/end to repair notes. notes and\nsave_state apply only to end; other actions reject nondefault values. End notes\nare campaign-wide, and empty text does not clear an existing recap. save_state\nrequests the upstream end-of-session snapshot; it is not a bridge-side backup.\nReturns upstream REST data; it does not wait for a WS business ACK.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Lifecycle transition: start, pause, or end, case-insensitive. Pause/end target the currently active session.",
+          "type": "string"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Shared recap for end, at most 2000 characters; null omits it. Empty end text does not clear old notes; use session_notes_update."
+        },
+        "save_state": {
+          "default": true,
+          "description": "True (default) requests saving state on end; false skips that snapshot. Must remain true for start/pause.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "name": "session_manage",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Replace a session's shared recap without another lifecycle transition (DM only).\nUse session_list to find the ID; use session_manage to start/pause/end instead.\nAll campaign members can read notes. Empty text after upstream trimming clears\nthe recap, unlike empty notes on session_manage end. Does not end the session or\nbroadcast a recap event. Repeated writes may alter metadata, so full-operation\nidempotency is not guaranteed.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "notes": {
+          "description": "Complete replacement recap, at most 2000 characters before trimming; empty or whitespace-only text clears it upstream.",
+          "type": "string"
+        },
+        "session_id": {
+          "description": "Existing session ID in the configured campaign, obtained with session_list; need not be the active session.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "name": "session_notes_update",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Create a manually configured token on a campaign map (DM only).\nUse token_place_creature for a library template's name/image, token_move for an\nexisting token, and character_create when a new sheet is needed. This creates only\na token; character_id optionally links an existing sheet. Position uses map units;\nupstream checks map bounds and layer. Width/height are integer sizes in 1..10.\nvisible and controlled_by govern display/control subject to server permissions.\nREST returns persisted=true,broadcast_confirmed=false; inspect events_poll or the\nVTT for visibility, since persistence does not confirm a broadcast. Every accepted\ncall creates another token, so repeated calls are not idempotent.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "default": "",
+          "description": "Existing sheet ID to link; empty string creates a token without a character link.",
+          "type": "string"
+        },
+        "controlled_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "User ID allowed to control the token, subject to upstream checks; null omits explicit assignment."
+        },
+        "height": {
+          "default": 1,
+          "description": "Vertical token size in map units, integer 1..10; defaults to 1.",
+          "type": "integer"
+        },
+        "image_url": {
+          "description": "Token artwork URL passed upstream; empty text is accepted as a placeholder by v1.4.0, with older behavior unverified.",
+          "type": "string"
+        },
+        "layer": {
+          "default": "token",
+          "description": "Rendering layer: token (default) or spirit; upstream validates it and applies visibility rules.",
+          "type": "string"
+        },
+        "map_id": {
+          "description": "Destination map ID in this campaign; discover it and its dimensions with map_list.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Display label for the new token; upstream requires nonempty text.",
+          "type": "string"
+        },
+        "visible": {
+          "default": true,
+          "description": "True requests a visible token; false requests a hidden token. Layer and role may further restrict visibility.",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 1,
+          "description": "Horizontal token size in map units, integer 1..10; defaults to 1.",
+          "type": "integer"
+        },
+        "x": {
+          "description": "Horizontal position in map units; upstream requires 0 <= x < map width.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Vertical position in map units; upstream requires 0 <= y < map height.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "map_id",
+        "name",
+        "image_url",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "name": "token_add",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Delete one token from a campaign map (DM only).\nUse token_move to reposition a token instead. Use token_hp_update for a signed\nsheet HP adjustment through WS: that tool takes a character ID, whereas this\ntool takes a map token ID. Deletion removes the placed token, not its linked\ncharacter sheet or HP, and does not manage initiative entries. It is destructive\nand has no undo tool. Repeating leaves the token absent but may return a not-found\nerror. Returns upstream {message} in data without a broadcast receipt; REST\npermission and resource errors retain upstream diagnostics.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "description": "Map ID containing the token in the configured campaign.",
+          "type": "string"
+        },
+        "token_id": {
+          "description": "Map token ID to remove, not a character sheet ID.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "map_id",
+        "token_id"
+      ],
+      "type": "object"
+    },
+    "name": "token_delete",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Apply a signed HP delta to a character sheet through WS, not to a token ID.\nUse character_get to inspect HP or character_update for an absolute sheet patch.\nUpstream requires character ownership or DM authority and campaign assignment;\nits system-specific HP rules determine the result. Positive delta heals, negative\ndelta damages. Repeating applies the delta again and is not idempotent.\nReturns sent:true,confirmed:false,status:\"pending\" inside data: dispatch is not a business ACK.\nRead events_poll for results/system.error and inspect state before further action; never blindly\nresend.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "character_id": {
+          "description": "Campaign-assigned character ID whose sheet HP is changed; do not pass a map token ID.",
+          "type": "string"
+        },
+        "delta": {
+          "description": "Signed integer HP adjustment: positive heals, negative damages, zero requests no numerical change. Upstream applies system limits.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "character_id",
+        "delta"
+      ],
+      "type": "object"
+    },
+    "name": "token_hp_update",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Set an existing token's absolute position through REST.\nUse token_add to create a token or map_switch to change the active map. The bridge\nrejects SPECTATOR/unknown roles; upstream requires DM or the controlling player.\nThe same coordinates produce the same position, but repeated writes may produce\nnotifications. Returns persisted=true,broadcast_confirmed=false; REST does not\nitself emit map.changed. Inspect events_poll or the VTT before assuming others\nsaw the move; this result is not a correlated broadcast ACK.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "map_id": {
+          "description": "Map ID containing the existing token, not necessarily the active map.",
+          "type": "string"
+        },
+        "token_id": {
+          "description": "Existing token ID on that map; this is not a character or creature ID.",
+          "type": "string"
+        },
+        "x": {
+          "description": "Absolute horizontal position in map units; upstream requires 0 <= x < map width.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Absolute vertical position in map units; upstream requires 0 <= y < map height.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "map_id",
+        "token_id",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "name": "token_move",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true,
+      "readOnlyHint": false,
+      "title": null
+    },
+    "description": "Create a visible 1x1 token from a library template's name and image (DM only).\nUse creature_search to obtain a template ID; use token_add for custom size, layer,\ncontroller, visibility, or a character link. This reads the template and copies\nonly name/image into a token: it does not create a sheet or copy creature stats.\nFails before creation if no usable image exists. Position must be within the map.\nEach accepted call creates another token. Returns upstream REST data without a\nbroadcast receipt; use events_poll or the VTT to inspect subsequent visibility.\nReturns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional\ndiagnostic data. Argument-schema errors are MCP errors.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "creature_id": {
+          "description": "Library template ID from creature_search; the template must have a usable imageUrl, tokenImageUrl, or image.",
+          "type": "string"
+        },
+        "map_id": {
+          "description": "Destination map ID in this campaign; discover dimensions through map_list.",
+          "type": "string"
+        },
+        "x": {
+          "description": "Horizontal position in map units; upstream requires 0 <= x < map width.",
+          "type": "number"
+        },
+        "y": {
+          "description": "Vertical position in map units; upstream requires 0 <= y < map height.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "creature_id",
+        "map_id",
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "name": "token_place_creature",
+    "outputSchema": {
+      "additionalProperties": true,
+      "type": "object"
+    }
+  }
+]

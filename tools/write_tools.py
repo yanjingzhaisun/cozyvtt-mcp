@@ -48,7 +48,7 @@ def register(mcp, get_ctx) -> None:
         """Post one campaign chat message as narration or player dialogue.
         Use chat_read to inspect history; use dice_roll for dice, not chat text pretending
         to be a roll. Authenticated campaign membership is required; type is a message
-        category, not a role grant. Upstream campaign chat cooldown may reject messages.
+        category, not a role grant. On v1.5.0 the server selects the resulting broadcast category from the authenticated role. Upstream campaign chat cooldown may reject messages.
         Creates a new message on each accepted send; do not retry blindly.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
@@ -98,7 +98,7 @@ def register(mcp, get_ctx) -> None:
         """Roll server-authoritative dice and publish the result to the permitted audience.
         Use saved_roll_list for stored expressions; saving a macro does not execute it.
         Authenticated campaign users may roll. Public rolls broadcast to the campaign;
-        v1.4.0 secret rolls go to the roller and DMs, not exclusively to DMs if a player rolls.
+        v1.5.0 permits DM and PLAYER rolls, not spectators; secret routing and the shared user budget remain server-authoritative.
         Each send creates a new roll; never retry on missing results. Calls queue with a
         2.1-second minimum between actual sends; upstream allows 30 rolls/minute/user.
         The bridge performs no random generation or rules calculations.
@@ -136,7 +136,7 @@ def register(mcp, get_ctx) -> None:
         received the change. A WS failure returns ok=false with data.persisted=true; do not
         replay or roll back the saved change. Broadcast receipt remains sent=true,
         confirmed=false,status="pending"; inspect events_poll for results/errors, not an ACK.
-        Repeating may repeat notifications even when the current map is already correct.
+        Repeating may repeat notifications even when the current map is already correct. v1.5.0 retains the REST-first current-map rule.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -223,7 +223,7 @@ def register(mcp, get_ctx) -> None:
         existing token, and character_create when a new sheet is needed. This creates only
         a token; character_id optionally links an existing sheet. Position uses map units;
         upstream checks map bounds and layer. Width/height are integer sizes in 1..10.
-        visible and controlled_by govern display/control subject to server permissions.
+        visible and controlled_by govern display/control subject to server permissions. When controlled_by is omitted, v1.5.0 may autoassign the bound character owner; null means omit the wire field, not send null. Image access and campaign assignment remain upstream checks.
         REST returns persisted=true,broadcast_confirmed=false; inspect events_poll or the
         VTT for visibility, since persistence does not confirm a broadcast. Every accepted
         call creates another token, so repeated calls are not idempotent.
@@ -253,7 +253,8 @@ def register(mcp, get_ctx) -> None:
     def token_move(
         map_id: Annotated[
             str, Field(description=(
-                'Map ID containing the existing token, not necessarily the active map.'
+                'Map ID containing the existing token. On both REST and WS token.move, '
+                'PLAYER must use the current campaign map; DM may use any map of this campaign.'
             )),
         ],
         token_id: Annotated[
@@ -279,7 +280,10 @@ def register(mcp, get_ctx) -> None:
         rejects SPECTATOR/unknown roles; upstream requires DM or the controlling player.
         The same coordinates produce the same position, but repeated writes may produce
         notifications. Returns persisted=true,broadcast_confirmed=false; REST does not
-        itself emit map.changed. Inspect events_poll or the VTT before assuming others
+        itself emit map.changed. On both REST and WS token.move, PLAYER must use the
+        current campaign map; DM may use any map of this campaign. Upstream applies
+        control, plane, and session-state restrictions; returned token fields may be null.
+        Inspect events_poll or the VTT before assuming others
         saw the move; this result is not a correlated broadcast ACK.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
@@ -316,7 +320,7 @@ def register(mcp, get_ctx) -> None:
         Use character_get to inspect HP or character_update for an absolute sheet patch.
         Upstream requires character ownership or DM authority and campaign assignment;
         its system-specific HP rules determine the result. Positive delta heals, negative
-        delta damages. Repeating applies the delta again and is not idempotent.
+        delta damages. v1.5.0 permits the owner or DM, never a spectator. Repeating applies the delta again and is not idempotent.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
@@ -387,7 +391,7 @@ def register(mcp, get_ctx) -> None:
         and map_id and is gated to DND_5E/PATHFINDER_2E/SHADOWRUN_6E. The server derives
         system rolls; expression is a DM fallback, not a guaranteed override. CoC7e uses
         DEX ordering: use add/start or set. The dice_roll 2.1-second queue does not wrap
-        initiative_manage; do not assume it throttles initiative rolls.
+        initiative_manage; do not assume it throttles initiative rolls. On v1.5.0 caller-supplied characterName is ignored for initiative.roll; retain it for legacy behavior.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
@@ -454,8 +458,11 @@ def register(mcp, get_ctx) -> None:
         merge recursively after a GET; arrays/scalars replace whole values and null is an
         explicit value, not deletion. The caller calculates rules values using the sheet's
         own gameSystem. Updates are locked only within this process; concurrent browser
-        saves may be lost. Reapplying values is stable absent concurrent edits, but upstream
-        update side effects are not guaranteed idempotent. REST errors retain diagnostics.
+        saves may be lost outside this tool's GET-to-PUT window. On servers supporting
+        updatedAt guards, changes after this tool's GET produce a visible conflict; this does
+        not protect stale intent from an earlier character_get. Upstream parsed validation may
+        discard undeclared fixed-system fields even though this bridge preserves them outbound.
+        REST errors retain diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         allowed = {"name", "data", "tokenImageUrl"}
@@ -467,14 +474,19 @@ def register(mcp, get_ctx) -> None:
         path = f"/api/characters/{character_id}"
         with ctx._character_lock:
             payload = deepcopy(data)
+            current = ctx.client.get(path)
+            character = current.get("character") if isinstance(current, dict) else None
+            if not isinstance(character, dict):
+                raise ValueError("Upstream character response is missing the character object; refusing to overwrite")
             if "data" in payload:
-                current = ctx.client.get(path)
-                character = current.get("character") if isinstance(current, dict) else None
-                if not isinstance(character, dict) or not isinstance(character.get("data"), dict):
+                if not isinstance(character.get("data"), dict):
                     raise ValueError("Upstream character response is missing the data object; refusing to overwrite")
                 payload["data"] = merge_patch(character["data"], payload["data"])
-            # TODO(#2): 1.2.2 has no ETag/If-Match or atomic JSON patch; this lock protects only this process
-            # during character_update. Concurrent browser/other-client saves still need upstream optimistic locking.
+            if "updatedAt" in character:
+                updated_at = character["updatedAt"]
+                if not isinstance(updated_at, str) or not updated_at.strip():
+                    raise ValueError("Upstream character updatedAt is invalid; refusing to overwrite")
+                payload["updatedAt"] = updated_at
             return ctx.client.put(path, payload)
 
     @mcp.tool(annotations=ToolAnnotations(
@@ -537,9 +549,13 @@ def register(mcp, get_ctx) -> None:
         try:
             ctx.client.post(f"/api/characters/{character['id']}/assign", {"campaignId": ctx.campaign_id})
         except Exception as exc:
+            from client import ApiError
+            partial = {"created": True, "assigned": False, "character": character}
+            if isinstance(exc, ApiError):
+                partial.update(status=exc.status, upstream=exc.details or {"message": exc.message})
             raise PartialFailure(
                 f"Character {character['id']} was created but roster assignment failed; assign it in the UI, do not create again: {exc}",
-                {"created": True, "assigned": False, "character": character}) from exc
+                partial) from exc
         return {**created, "assigned": True}
 
     @mcp.tool(annotations=ToolAnnotations(
@@ -576,7 +592,7 @@ def register(mcp, get_ctx) -> None:
         only name/image into a token: it does not create a sheet or copy creature stats.
         Fails before creation if no usable image exists. Position must be within the map.
         Each accepted call creates another token. Returns upstream REST data without a
-        broadcast receipt; use events_poll or the VTT to inspect subsequent visibility.
+        broadcast receipt; the template read is DM-only and upstream validates image access. Use events_poll or the VTT to inspect subsequent visibility.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -697,7 +713,7 @@ def register(mcp, get_ctx) -> None:
         does not switch the current map. This creates a map with empty tokens and
         annotations, not an uploaded image. Upstream checks image access and normalizes
         asset URLs. Each accepted call creates another map; do not blindly retry an
-        uncertain result. Returns upstream {map} in data without a broadcast receipt.
+        uncertain result. CozyVTT supplies fogEnabled, globalIllumination, and explorationEnabled defaults (false); this tool intentionally has no inputs for them. Returns upstream {map} in data without a broadcast receipt.
         REST validation and permission errors retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
@@ -759,7 +775,7 @@ def register(mcp, get_ctx) -> None:
         Use token_move to reposition a token instead. Use token_hp_update for a signed
         sheet HP adjustment through WS: that tool takes a character ID, whereas this
         tool takes a map token ID. Deletion removes the placed token, not its linked
-        character sheet or HP, and does not manage initiative entries. It is destructive
+        character sheet or HP. v1.5.0 also removes its combatants and repairs initiative order; do not send a second initiative write. It is destructive
         and has no undo tool. Repeating leaves the token absent but may return a not-found
         error. Returns upstream {message} in data without a broadcast receipt; REST
         permission and resource errors retain upstream diagnostics.

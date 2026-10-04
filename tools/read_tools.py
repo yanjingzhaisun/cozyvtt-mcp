@@ -138,7 +138,7 @@ def register(mcp, get_ctx) -> None:
         the 500-event buffer, cursor_reset after process restart, and has_more for pagination.
         Inspect system.error and relevant state to assess pending writes; broadcasts are not
         correlated ACKs. Buffered events remain available on connection failure, marked stale;
-        this is not durable dice history. Repeated reads can include newly arriving events.
+        this is not durable dice history. v1.5.0 role/map/token notifications are also forwarded; drag frames remain observations, not proof of persisted state. Repeated reads can include newly arriving events.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -163,7 +163,7 @@ def register(mcp, get_ctx) -> None:
     def map_list() -> dict:
         """List maps accessible in the configured campaign to choose a map ID and inspect dimensions.
         Use map_switch to activate one; listing does not switch maps or place tokens.
-        Read-only for campaign members; repeated calls leave game state unchanged.
+        Read-only for campaign members; non-DMs may see only the current map. v1.5.0 map setting flags pass through unchanged. Repeated calls leave game state unchanged.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -187,7 +187,7 @@ def register(mcp, get_ctx) -> None:
         Campaign members may read. By default, request a new WS state and wait up to two
         seconds; timeout returns state=null/stale=true, not proof that combat is inactive.
         refresh=false reads the current connection's cache and marks it stale. Repeated
-        requests do not change initiative; WS authentication is still required.
+        requests do not change initiative; WS authentication is still required. State is recipient-filtered and only current-generation data is treated as fresh.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -262,7 +262,7 @@ def register(mcp, get_ctx) -> None:
         ctx = get_ctx()
         result = ctx.client.get(f"/api/characters/{character_id}/validate")
         return {**result, "validation_reliable": False,
-                "validation_note": "The upstream v1.4 validation route ignores validation.success=false and may incorrectly report isValid=true; reliability on older versions is unknown."}
+                "validation_note": "CozyVTT v1.5.0 fixes the v1.4 validation.success=false handling defect. This bridge keeps validation_reliable=false because the running server version may be unverified; inspect upstream diagnostics and do not use this as a safety gate."}
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=True, destructiveHint=False,
@@ -303,7 +303,7 @@ def register(mcp, get_ctx) -> None:
         """Search library templates for later placement with token_place_creature.
         Use character_list for campaign character sheets; this does not create either a
         character or a token. Read-only for campaign members. Explicit srd requires DND_5E;
-        custom works across systems. Empty source searches both in DND_5E and custom otherwise.
+        custom works across systems; v1.5.0 restricts creature library reads to the DM. Empty source searches both in DND_5E and custom otherwise.
         Search, challenge rating and offset are forwarded; limit is capped at 100 without
         local lower-bound validation. Repeating a search leaves the library unchanged.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
