@@ -69,7 +69,7 @@ The local write behavior was not changed.
 These findings were recorded while rewriting, not repaired by changing behavior.
 Upstream evidence below is the clean local **CozyVTT v1.4.0**, revision
 `8d91e5270aba017305025f82a169386e462c3768`, under
-`/opt/data/cache/CozyVTT-v1.4.0/backend/src/`. Evidence is source review, not a live
+`cache/CozyVTT-v1.4.0/backend/src/` in the Hermes data directory. Evidence is source review, not a live
 permission or recipient-isolation test. Earlier-version behavior is not inferred.
 
 | Previous wording or metadata | Actual behavior and evidence | Disposition |

@@ -1,6 +1,6 @@
 
 import sys, time, json, os
-sys.path.insert(0, '/opt/data/projects/cozyvtt-mcp')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from auth import AuthManager
 from ws_listener import WSListener
 

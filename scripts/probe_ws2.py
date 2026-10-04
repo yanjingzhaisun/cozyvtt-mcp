@@ -1,6 +1,6 @@
 
 import sys, time, os
-sys.path.insert(0, '/opt/data/projects/cozyvtt-mcp')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from auth import AuthManager
 import socketio, logging
 logging.basicConfig(level=logging.INFO)
