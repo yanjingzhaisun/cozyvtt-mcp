@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from urllib.parse import urlsplit
 
 log = logging.getLogger("cozyvtt.client")
 
@@ -103,12 +104,25 @@ class CozyClient:
                     content = content.decode(requests_encoding(resp), errors="strict")
                 return {"mime_type": mime, "etag": resp.headers.get("ETag"), "content": content}
 
-            if not resp.content:
+            # /health may be served by the frontend SPA; only that GET treats a
+            # non-JSON 200 as reachability. Business routes return JSON objects.
+            health_check = method.upper() == "GET" and urlsplit(url).path == "/health"
+            if not resp.content and (health_check or resp.status_code == 204):
                 return {}
             try:
-                return resp.json()
+                data = resp.json()
             except ValueError:
-                return {"_raw": resp.text}
+                if health_check:
+                    return {"_raw": resp.text}
+                data = None
+            if isinstance(data, dict) or health_check:
+                return data
+            message = "Expected a JSON object in the upstream response"
+            if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+                message += "; write outcome is unconfirmed. Inspect state before retrying"
+            # Do not put response bodies in errors: they may contain document
+            # contents or an authentication page. Never replay an uncertain write.
+            raise ApiError(resp.status_code, message, {"code": "INVALID_RESPONSE"})
 
     # ---- Convenience methods ----
 

@@ -124,6 +124,7 @@ MCP client (stdio)
 ## 结果与更新契约
 
 - 临时登录失败至少等待 180 秒，并遵守服务器更长的 `Retry-After`。登录返回 `401` 后停止密码重试；请修正配置凭据并重启桥。反复调用工具无法绕过此限制。
+- 业务 REST 响应格式无效时返回 `INVALID_RESPONSE` 和实际 HTTP 状态码。写入可能已发生，请先读取状态再决定是否重试。切换地图的 REST 响应无效时，不会继续发送 WS 广播。文档原文、条件读取和 `/health` 连通性检查保留各自的处理方式。
 
 - `dice_roll`、`chat_send`、`token_hp_update`、`initiative_manage`、`character_hitdice_spend` 返回 `sent: true`、`confirmed: false`、`status: "pending"`。业务广播与 `system.error` 用 `events_poll` 读；不要盲目重放写操作。两条基线都没有关联 ACK。骰子可带 `purpose` 与 `character_name`（线上 `characterName`）用于 Custom Roll 展示。Hit Dice 的花费、骰骰、回血是三个独立操作，不是事务；旧服务器可能静默忽略花费事件。
 - `events_poll` 最早未读优先。保存 `next_seq` 作为下次 `since`；`latest_seq` 是其兼容别名。`high_water_seq` 是缓冲高水位，不是分页游标。注意检查 `gap`、`cursor_reset`、`has_more`、`connected`、`authenticated`。

@@ -70,6 +70,7 @@ annotations, and names remain unchanged.
 - `ApiError` preserves status/message/upstream JSON, including validationErrors and codes such as PASSWORD_CHANGE_REQUIRED. Error results may include `data:{status,upstream}`.
 - JSON GET/POST/PUT/PATCH/DELETE; multipart POST uses requests `data=` + `files=` to generate the boundary. Every 401/429 retry rewinds file streams to their initial position to avoid uploading an empty file.
 - `get_raw` returns text or bytes according to Content-Type and preserves ETag. PDFs never pass through JSON or `_raw`. Text without charset uses UTF-8; 304 returns `{not_modified:true}`.
+- Business REST responses must be JSON objects; malformed JSON, HTML, empty HTTP 200 and non-object JSON return `data:{status,upstream:{code:"INVALID_RESPONSE"}}`. A write's outcome remains unconfirmed: inspect state before retrying. Do not dispatch a later WS step or replay the request. Empty HTTP 204 remains valid; GET `/health` retains its reachability-only exception, and raw document reads retain their separate content contract.
 - Credential environment variables remain `COZYVTT_URL / COZYVTT_EMAIL / COZYVTT_PASSWORD / COZYVTT_CAMPAIGN_ID`; no new configuration or MCP registration changes.
 
 ## 2. WebSocket and caches
@@ -106,7 +107,7 @@ Tool bodies return `{ok:bool,data?:any,error?:string}`. FastMCP handles argument
 | `events_poll` | Buffer | Subscribed events above | since:int=0≥0, limit:int=100[1..500]; pagination/role/stale state |
 | `dice_roll` | WS | dice.roll | expression, is_secret=false, purpose='', character_name=null → secret/purpose/characterName; pending |
 | `map_list` | REST | GET /api/campaigns/{id}/maps | No parameters; map list |
-| `map_switch` | REST+WS | PUT /api/campaigns/{id}/maps/{mapId}/set-current → map.change | map_id; report persisted and broadcast_pending separately |
+| `map_switch` | REST+WS | PUT /api/campaigns/{id}/maps/{mapId}/set-current → map.change | map_id; report persisted and broadcast_pending separately; reject malformed REST response before WS |
 | `token_add` | REST | POST /api/campaigns/{id}/maps/{mapId}/tokens | map_id/name/image_url/x/y, character_id='', width/height:int1..10=1, layer='token', visible=true, controlled_by=null |
 | `token_move` | REST | PUT /api/campaigns/{id}/maps/{mapId}/tokens/{tokenId} | map_id/token_id/x/y → position; reject SPECTATOR/unknown role; persisted with broadcast unconfirmed |
 | `token_hp_update` | WS | character.hp.update | character_id/delta; pending |
@@ -125,7 +126,7 @@ Tool bodies return `{ok:bool,data?:any,error?:string}`. FastMCP handles argument
 | `document_list` | REST | GET /api/assets?type=DOCUMENT | Optional scope/campaign_id/search, page=1≥1, limit=50[1..100] |
 | `campaign_document_list` | REST | GET /api/campaigns/{id}/documents | No parameters; shared links and native CAMPAIGN documents |
 | `document_read` | REST raw+local file | GET /api/assets/documents/{documentId} | document_id, optional etag; text or downloads/ file path, no content on 304 |
-| `document_update` | REST | PUT /api/assets/documents/{documentId}/content | document_id/content; replace entire text, not PDFs |
+| `document_update` | REST | PUT /api/assets/documents/{documentId}/content | document_id/content; replace entire text, not PDFs; malformed REST response leaves outcome unconfirmed |
 | `document_share` | REST | POST /api/campaigns/{id}/documents | document_id → assetId; DM only, server validates asset sharing permissions |
 | `document_unshare` | REST | DELETE /api/campaigns/{id}/documents/{documentId} | document_id; revoke only this link |
 | `document_delete` | REST | DELETE /api/assets/{documentId} | document_id; delete the asset and all sharing links |
