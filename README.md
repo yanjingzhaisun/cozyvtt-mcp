@@ -70,6 +70,7 @@ character ID. `character_delete` permanently deletes an owned sheet. Add `roster
 
 | cozyvtt-mcp | CozyVTT | Notes |
 |---|---|---|
+| **0.6.0** | **v1.5.3** (`1dd6bcc`) | Offline review of v1.5.0→v1.5.3 (REST/WS docs + implementation): scope-aware document edits, Keeper-note filtering, newer input limits, conservative dice throttling, `campaign.access.revoked`. 456 offline tests on Python 3.12.13; 41 tools and parameter schemas unchanged. No live v1.5.3 campaign run; v1.5.0 remains the last live-smoked baseline. |
 | **0.5.0** | **v1.5.0** (`b03e287`) | Exact pinned baseline. 379 offline tests on Python 3.12.13 (89 adaptation + 62 helper + 228 historical); recorded 2026-10-04 15:44 CST DM read-only REST/passive WS smoke: 16/16 checks, post-cleanup teardown and observed exit 0. Deployment identity is operator-attested. |
 | **0.4.0** | **v1.2.2 / v1.4.0** | Dual baseline. Tool-set presets plus `map_create`/`map_delete`/`token_delete`/`character_delete`. Offline contract suite 228/228; the `Dockerfile` was replayed inside the real `python:3.12-slim` rootfs (hash-checked layers) and boots with no environment set, listing 41 tools. No live campaign run, and no OCI image was built (no Docker daemon on the build host). |
 | **0.3.0** | **v1.2.2 / v1.4.0** | Dual baseline. Parameter descriptions, MCP annotations, container image. Offline suite 176/176; image built and booted (37 tools, no environment). No live campaign run. |
@@ -165,8 +166,8 @@ uv sync   # or: python -m venv .venv && .venv/bin/pip install fastmcp requests "
 ### Docker (stdio)
 
 ```bash
-docker build -t cozyvtt-mcp:0.5.0 .
-docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.5.0
+docker build -t cozyvtt-mcp:0.6.0 .
+docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.6.0
 ```
 
 Use `-i` to keep stdin open; MCP uses stdin/stdout, without a network port or TTY.

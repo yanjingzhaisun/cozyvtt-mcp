@@ -1,10 +1,10 @@
-# cozyvtt-mcp — SPEC v2 (v0.5.0, 2026-10-04)
+# cozyvtt-mcp — SPEC v2 (v0.6.0, 2026-10-23)
 
-A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI DM/KP to read and write game state through the API. Primary pinned baseline: CozyVTT **v1.5.0**. Historical offline evidence for v1.2.2/v1.4.0 remains; new compatibility claims are scoped to v1.5.0 contract review, offline tests, authenticated live reads, and passive WS state reads. Pinned upstream source takes precedence over documentation.
+A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI DM/KP to read and write game state through the API. Primary pinned baseline: CozyVTT **v1.5.3** (`1dd6bcc`), reviewed offline; v1.5.0 remains the last live-smoked baseline. Historical offline evidence for v1.2.2/v1.4.0 remains; new compatibility claims are scoped to v1.5.0 contract review, offline tests, authenticated live reads, and passive WS state reads. Pinned upstream source takes precedence over documentation.
 
 ## 0. Project conventions and compatibility
 
-- Version: 0.5.0; tools: **41**; no redundant `saved_roll_get`.
+- Version: 0.6.0; tools: **41**; no redundant `saved_roll_get`.
 - Python ≥3.11, FastMCP stdio, requests + python-socketio; dependencies managed with uv.
 - One `COZYVTT_CAMPAIGN_ID`; all campaign-specific tools use this campaign. Document asset scopes may explicitly specify campaign_id; CAMPAIGN defaults to the current campaign when omitted.
 - The bridge handles API protocols and state transfer only. The caller calculates CoC success levels, SAN loss, healing, and other rules. The character's own gameSystem determines the sheet schema; the campaign system must not be used to rewrite character data.

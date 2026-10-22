@@ -5,7 +5,7 @@ KEYWORD_CN: 虚拟桌面,模型上下文协议,智能体入口,任务路由
 
 # AI developer entry
 
-**Preserve the bridge contract before extending it.** cozyvtt-mcp is a Python FastMCP **stdio** bridge exposing **41 tools** for an AI DM/KP to operate one CozyVTT campaign. The current release is v0.5.0; read [pyproject.toml](../pyproject.toml) for package metadata and [README compatibility](../README.md#compatibility) for tested upstream baselines. The v1.5.0 pinned source evidence is indexed in [ForAI/00_Index.md](00_Index.md#local-research-and-authoring-sources). The bridge transports server-authoritative rolls and state; it does not implement game-rule calculations.
+**Preserve the bridge contract before extending it.** cozyvtt-mcp is a Python FastMCP **stdio** bridge exposing **41 tools** for an AI DM/KP to operate one CozyVTT campaign. The current release is v0.6.0; read [pyproject.toml](../pyproject.toml) for package metadata and [README compatibility](../README.md#compatibility) for tested upstream baselines. The v1.5.0 pinned source evidence is indexed in [ForAI/00_Index.md](00_Index.md#local-research-and-authoring-sources). The bridge transports server-authoritative rolls and state; it does not implement game-rule calculations.
 
 ## Start here
 

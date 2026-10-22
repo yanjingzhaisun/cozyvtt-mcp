@@ -3,7 +3,7 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions follow semver.
 
-## [Unreleased]
+## [0.6.0] — 2026-10-23
 
 ### Changed
 
@@ -20,7 +20,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ### Verified
 
-- 456 offline tests passed on Python 3.12.13, including real FastMCP schema/stdio checks; 41 tools and their parameter schemas/defaults/annotations remain unchanged. New coverage proves the defects against original code and checks selected v1.5.3 responses. No live campaign access, deployment, dependency update or version bump was performed.
+- 456 offline tests passed on Python 3.12.13, including real FastMCP schema/stdio checks; 41 tools and their parameter schemas/defaults/annotations remain unchanged. New coverage proves the defects against original code and checks selected v1.5.3 responses. No live campaign access, deployment or dependency update was performed; this release entry only records the version bump.
 
 ## [0.5.0] — 2026-10-04
 
