@@ -3,6 +3,13 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions follow semver.
 
+## [Unreleased]
+
+### Fixed
+
+- Preserve login Retry-After across failed context cleanup, including HTTP-date values. A new context cannot bypass a longer server cooldown.
+- Stop password attempts after login HTTP 401 until corrected credentials are loaded by restarting the bridge. This covers startup, keepalive and reconnect recovery and avoids repeatedly triggering CozyVTT v1.5.3's per-account wrong-password limit. Transient failures retain bounded cooldown recovery; business-request 401 retains its one-retry policy.
+
 ## [0.5.0] — 2026-10-04
 
 ### Added

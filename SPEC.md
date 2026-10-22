@@ -62,7 +62,8 @@ annotations, and names remain unchanged.
 ## 1. Authentication and REST client
 
 - `POST /api/auth/login`, JSON email/password/rememberMe=true; store session Cookies in requests.Session. Session requests and login are serialized for thread safety.
-- Lazy initialization; after login, start a `GET /api/auth/ping` keepalive every 10 minutes. Initialization failures can be retried after a 180-second cooldown.
+- Lazy initialization; after login, start a `GET /api/auth/ping` keepalive every 10 minutes. Transient initialization failures can be retried after at least 180 seconds; preserve a longer login Retry-After deadline when discarding the failed context.
+- Login HTTP 401 stops further password attempts for this bridge process, including initialization, keepalive and WS recovery. Correct the configured credentials and restart the bridge to retry. This avoids repeated wrong passwords triggering the v1.5.3 account limit (10 failures/hour); ordinary business-request 401 remains eligible for one bounded re-login/retry. Source: [v1.5.3 auth routes](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/routes/auth.ts).
 - Each REST request receiving 401 may re-log in and retry once. Login cooldown across calls is at least 3 minutes, including failures; Retry-After may extend it. Never loop through re-logins.
 - For 429, back off 1/2/4 seconds, at most three retries. Network failures and other errors do not automatically replay writes.
 - REST 401 invalidates Ctx role/system caches and existing WS authentication, triggering reconnection with a fresh Cookie. Upstream session revocation does not guarantee disconnection of established WS connections and has no dedicated revocation 401 code.

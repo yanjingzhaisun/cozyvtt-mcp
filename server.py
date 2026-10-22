@@ -13,12 +13,14 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
+from auth import CredentialsRejected
 from tools import Ctx, register_all
 
 log = logging.getLogger("cozyvtt.server")
 _ctx: Ctx | None = None
 _ctx_error: str | None = None
 _ctx_retry_at = 0.0
+_ctx_login_rejected = False
 _ctx_lock = threading.Lock()
 INIT_RETRY_INTERVAL = 180.0
 
@@ -48,6 +50,8 @@ def create_server(toolsets: str | None = None) -> FastMCP:
             "5 failed attempts per 15 minutes per IP on reviewed v1.4.0; "
             "initialization and re-login failures "
             "have a 180-second cooldown, extended when required by Retry-After. "
+            "A login 401 stops further login attempts until credentials are corrected "
+            "and the bridge is restarted. "
             "Do not loop on authentication failures. Tool-body results use {ok,data?,error?}; "
             "HTTP errors retain status/upstream diagnostics, while argument validation is "
             "an MCP error. WS writes report pending, never a business ACK: inspect "
@@ -62,10 +66,12 @@ def create_server(toolsets: str | None = None) -> FastMCP:
 
 def get_ctx() -> Ctx:
     """Log in on first use; retry initialization after cooldown rather than caching transient failures forever."""
-    global _ctx, _ctx_error, _ctx_retry_at
+    global _ctx, _ctx_error, _ctx_retry_at, _ctx_login_rejected
     with _ctx_lock:
         if _ctx is not None:
             return _ctx
+        if _ctx_login_rejected:
+            raise RuntimeError(f"cozyvtt initialization blocked: {_ctx_error}")
         remaining = _ctx_retry_at - time.monotonic()
         if remaining > 0:
             raise RuntimeError(f"cozyvtt initialization cooldown: {remaining:.1f}s remaining: {_ctx_error}")
@@ -86,7 +92,11 @@ def get_ctx() -> Ctx:
             return ctx
         except Exception as exc:
             _ctx_error = str(exc)
-            _ctx_retry_at = time.monotonic() + INIT_RETRY_INTERVAL
+            _ctx_login_rejected = isinstance(exc, CredentialsRejected)
+            retry_after = INIT_RETRY_INTERVAL
+            if ctx is not None:
+                retry_after = max(retry_after, ctx.auth.login_cooldown_remaining())
+            _ctx_retry_at = time.monotonic() + retry_after
             if ctx is not None:
                 try:
                     ctx.close()

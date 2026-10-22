@@ -22,6 +22,10 @@ class AuthError(Exception):
     pass
 
 
+class CredentialsRejected(AuthError):
+    """Login returned 401; require corrected credentials and a bridge restart."""
+
+
 class AuthManager:
     def __init__(self, base_url: str, email: str, password: str,
                  keepalive_interval: float = 600.0,
@@ -41,6 +45,7 @@ class AuthManager:
         self._last_login_ts = None
         self._next_login_ts = 0.0
         self._login_failed = False
+        self._credential_error: str | None = None
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._keepalive_thread: threading.Thread | None = None
@@ -54,6 +59,8 @@ class AuthManager:
             return self._login_locked()
 
     def _login_locked(self) -> dict:
+        if self._credential_error is not None:
+            raise CredentialsRejected(self._credential_error)
         remaining = self._next_login_ts - self._clock()
         if remaining > 0:
             raise AuthError(f"Login cooldown; retry in {remaining:.1f}s")
@@ -93,7 +100,11 @@ class AuthManager:
                     msg = error_data.get("message", resp.text[:200]) if isinstance(error_data, dict) else resp.text[:200]
                 except ValueError:
                     msg = resp.text[:200]
-                raise AuthError(f"Login failed HTTP {resp.status_code}: {msg}")
+                message = f"Login failed HTTP {resp.status_code}: {msg}"
+                if resp.status_code == 401:
+                    self._credential_error = message + "; update configured credentials and restart the bridge before retrying"
+                    raise CredentialsRejected(self._credential_error)
+                raise AuthError(message)
             try:
                 data = resp.json() if resp.content else {}
             except ValueError as exc:
@@ -112,12 +123,19 @@ class AuthManager:
         """Re-log in after a 401. Skip within min_relogin_interval of the last successful login
         to respect the 5 requests/15min limit. Return whether a login was performed."""
         with self._lock:
+            if self._credential_error is not None:
+                raise CredentialsRejected(self._credential_error)
             if self._clock() < self._next_login_ts:
                 if self._login_failed:
                     raise AuthError(f"Login cooldown; retry in {self._next_login_ts - self._clock():.1f}s")
                 return False  # Another concurrent request just refreshed the session; allow the REST retry
             self._login_locked()
             return True
+
+    def login_cooldown_remaining(self) -> float:
+        """Preserve the server's login deadline when a failed context is discarded."""
+        with self._lock:
+            return max(0.0, self._next_login_ts - self._clock())
 
     def request(self, method: str, url: str, **kwargs):
         """Serialize requests and Cookie updates on the shared Session."""

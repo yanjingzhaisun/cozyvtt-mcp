@@ -89,7 +89,7 @@ Anchors: [ws_listener.py:149](../ws_listener.py#L149), [tests/test_contracts.py:
 
 **Why:** a lock serializes login attempts but does not stop repeated failures from exhausting the upstream auth quota.
 
-**MUST:** preserve a cross-call re-login cooldown of at least **180 seconds**, including failed attempts. Extend it for Retry-After, use a monotonic deadline, and convert an HTTP-date Retry-After to a duration before applying it. Keep shared Session requests/login/Cookie updates serialized. Each REST call gets at most one 401 re-login/retry; 429 backoff remains bounded. Do not bypass cooldown by creating another AuthManager or ad hoc requests.Session. The bounded retries inside one login attempt are distinct from starting another cross-call login sequence.
+**MUST:** preserve a cross-call re-login cooldown of at least **180 seconds**, including transient failed attempts. Extend it for Retry-After, use a monotonic deadline, and convert an HTTP-date Retry-After to a duration before applying it. Preserve that deadline when discarding a failed initialization context. Login HTTP 401 is terminal for password attempts in this process: corrected configured credentials require a bridge restart. Keep shared Session requests/login/Cookie updates serialized. Each REST call gets at most one 401 re-login/retry; 429 backoff remains bounded. Do not bypass cooldown or credential rejection by creating another AuthManager or ad hoc requests.Session. The bounded retries inside one login attempt are distinct from starting another cross-call login sequence.
 
 Anchors: [auth.py:56](../auth.py#L56), [auth.py:111](../auth.py#L111), [client.py:72](../client.py#L72), [tests/test_contracts.py:155](../tests/test_contracts.py#L155).
 

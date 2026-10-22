@@ -151,7 +151,7 @@ def test_creature_source_normalized_and_invalid_rejected():
 
 
 @responses.activate
-@pytest.mark.parametrize("status", [401, 429, 500])
+@pytest.mark.parametrize("status", [429, 500])
 def test_failed_login_cooldown_across_calls(status):
     clock = [10.0]
     auth = AuthManager(BASE, "dummy", "dummy", clock=lambda: clock[0], backoff=())
@@ -167,6 +167,28 @@ def test_failed_login_cooldown_across_calls(status):
     with pytest.raises(AuthError):
         auth.relogin()
     assert len(responses.calls) == 2
+
+
+@responses.activate
+def test_rejected_credentials_stop_login_relogin_and_keepalive_retries():
+    clock = [10.0]
+    auth = AuthManager(BASE, "dummy", "dummy", clock=lambda: clock[0], backoff=())
+    responses.post(f"{BASE}/api/auth/login", json={"message": "Invalid email or password"}, status=401)
+    responses.get(f"{BASE}/api/auth/ping", status=401)
+    traceback_depths = []
+    for later in [10.0, 191.0, 3610.0, 90000.0]:
+        clock[0] = later
+        for login in (auth.login, auth.relogin):
+            with pytest.raises(AuthError) as rejected:
+                login()
+            depth, tb = 0, rejected.value.__traceback__
+            while tb is not None:
+                depth, tb = depth + 1, tb.tb_next
+            traceback_depths.append(depth)
+        assert not auth.ping()
+    assert sum(call.request.method == "POST" for call in responses.calls) == 1
+    assert "restart the bridge" in str(rejected.value)
+    assert max(traceback_depths) <= 4  # Do not retain/grow a reused exception traceback.
 
 
 @responses.activate

@@ -123,6 +123,8 @@ MCP client (stdio)
 
 ## 结果与更新契约
 
+- 临时登录失败至少等待 180 秒，并遵守服务器更长的 `Retry-After`。登录返回 `401` 后停止密码重试；请修正配置凭据并重启桥。反复调用工具无法绕过此限制。
+
 - `dice_roll`、`chat_send`、`token_hp_update`、`initiative_manage`、`character_hitdice_spend` 返回 `sent: true`、`confirmed: false`、`status: "pending"`。业务广播与 `system.error` 用 `events_poll` 读；不要盲目重放写操作。两条基线都没有关联 ACK。骰子可带 `purpose` 与 `character_name`（线上 `characterName`）用于 Custom Roll 展示。Hit Dice 的花费、骰骰、回血是三个独立操作，不是事务；旧服务器可能静默忽略花费事件。
 - `events_poll` 最早未读优先。保存 `next_seq` 作为下次 `since`；`latest_seq` 是其兼容别名。`high_water_seq` 是缓冲高水位，不是分页游标。注意检查 `gap`、`cursor_reset`、`has_more`、`connected`、`authenticated`。
 - `character_update(character_id, data={"data": {"hp": {"current": 5}}})` 先递归合并卡面字段再 PUT。未指定的字段保留；数组/标量整体替换，`null` 为显式置空。顶层字段为 `name`、`data`、`tokenImageUrl`。每次更新都在进程锁内先读取，并在存在时原样发送 `updatedAt` 并发保护值。409 原样返回且不重试；时间戳缺失时保留旧版无保护路径。这只保护本工具 GET 后发生的并发修改，不保护更早读取形成的过期意图。上游解析校验可能丢弃固定系统未声明字段，即使桥在请求中保留这些字段。

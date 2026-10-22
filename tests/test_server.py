@@ -7,8 +7,10 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+import responses
 
 import server
+from auth import AuthManager
 
 
 @pytest.fixture
@@ -16,6 +18,7 @@ def fresh_server(monkeypatch):
     monkeypatch.setattr(server, "_ctx", None)
     monkeypatch.setattr(server, "_ctx_error", None)
     monkeypatch.setattr(server, "_ctx_retry_at", 0.0)
+    monkeypatch.setattr(server, "_ctx_login_rejected", False, raising=False)
     return server
 
 
@@ -23,6 +26,7 @@ def fake_context():
     ctx = Mock()
     ctx.campaign_id = "offline"
     ctx.client.get.return_value = {"campaign": {"id": "offline"}}
+    ctx.auth.login_cooldown_remaining.return_value = 0.0
     return ctx
 
 
@@ -65,6 +69,54 @@ def test_initialization_failure_cleans_up_and_recovers(fresh_server, monkeypatch
     clock[0] += server.INIT_RETRY_INTERVAL + 1
     assert server.get_ctx() is ready
     assert server._ctx_error is None
+
+
+@responses.activate
+@pytest.mark.parametrize("retry_after", ["900", "Thu, 01 Jan 1970 00:31:40 GMT"])
+def test_initialization_preserves_login_retry_after(fresh_server, monkeypatch, retry_after):
+    clock = [100.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(server.time, "time", lambda: 1000.0)
+    failed = fake_context()
+    failed.auth = AuthManager("http://test.local", "dm@invalid", "dummy", clock=lambda: clock[0])
+    failed.close.side_effect = failed.auth.stop
+    ready = fake_context()
+    factory = Mock(side_effect=[failed, ready])
+    monkeypatch.setattr(server.Ctx, "from_env", factory)
+    responses.post("http://test.local/api/auth/login", status=429,
+                   headers={"Retry-After": retry_after})
+    with pytest.raises(RuntimeError, match="rate limited"):
+        server.get_ctx()
+    failed.close.assert_called_once()
+    # A new AuthManager must not bypass the failed manager's 900-second deadline.
+    clock[0] += 181
+    with pytest.raises(RuntimeError, match="cooldown"):
+        server.get_ctx()
+    assert factory.call_count == 1
+    assert len(responses.calls) == 1
+    clock[0] = 1001.0
+    assert server.get_ctx() is ready
+
+
+@responses.activate
+def test_rejected_startup_credentials_never_construct_another_context(fresh_server, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
+    failed = fake_context()
+    failed.auth = AuthManager("http://test.local", "dm@invalid", "dummy", clock=lambda: clock[0])
+    failed.close.side_effect = failed.auth.stop
+    factory = Mock(return_value=failed)
+    monkeypatch.setattr(server.Ctx, "from_env", factory)
+    responses.post("http://test.local/api/auth/login", status=401,
+                   json={"message": "Invalid email or password"})
+    with pytest.raises(RuntimeError, match="Invalid email or password"):
+        server.get_ctx()
+    for later in [281.0, 3700.0, 90000.0]:
+        clock[0] = later
+        with pytest.raises(RuntimeError):
+            server.get_ctx()
+    assert factory.call_count == len(responses.calls) == 1
+    failed.close.assert_called_once()
 
 
 def test_lifespan_closes_context(fresh_server, monkeypatch):
