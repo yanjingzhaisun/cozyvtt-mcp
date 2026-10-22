@@ -125,6 +125,8 @@ Design notes:
 
 ## Result and update contracts
 
+- Resource IDs identify one URL segment. Empty IDs and `.`/`..` are rejected; separators in other IDs are encoded so a malformed ID cannot select a different resource through URL normalization.
+
 - Transient login failures wait at least 180 seconds, including any longer server `Retry-After`. A login `401` stops password retries until you correct the configured credentials and restart the bridge; repeatedly invoking tools cannot bypass this block.
 - Malformed business REST responses return `INVALID_RESPONSE` with the actual HTTP status. A write may already have happened: inspect state before retrying. In particular, an invalid map-switch response prevents the later WS broadcast. Raw document content, conditional reads and `/health` reachability retain their separate handling.
 

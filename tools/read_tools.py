@@ -8,6 +8,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from tools import (E_CURSOR, INITIATIVE_ROLL_SYSTEMS, SYSTEM_DND5E, require_system, wrap)
+from tools.document_tools import segment
 
 
 def register(mcp, get_ctx) -> None:
@@ -237,7 +238,7 @@ def register(mcp, get_ctx) -> None:
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
-        return ctx.client.get(f"/api/characters/{character_id}")
+        return ctx.client.get(f"/api/characters/{segment(character_id)}")
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=True, destructiveHint=False,
@@ -260,7 +261,7 @@ def register(mcp, get_ctx) -> None:
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
-        result = ctx.client.get(f"/api/characters/{character_id}/validate")
+        result = ctx.client.get(f"/api/characters/{segment(character_id)}/validate")
         return {**result, "validation_reliable": False,
                 "validation_note": "CozyVTT v1.5.0 fixes the v1.4 validation.success=false handling defect. This bridge keeps validation_reliable=false because the running server version may be unverified; inspect upstream diagnostics and do not use this as a safety gate."}
 

@@ -11,6 +11,7 @@ from pydantic import Field
 from copy import deepcopy
 
 from tools import INITIATIVE_ROLL_SYSTEMS, PartialFailure, require_system, wrap
+from tools.document_tools import segment
 
 
 def merge_patch(current: dict, patch: dict) -> dict:
@@ -140,7 +141,7 @@ def register(mcp, get_ctx) -> None:
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
-        result = ctx.client.put(f"/api/campaigns/{ctx.campaign_id}/maps/{map_id}/set-current")
+        result = ctx.client.put(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/set-current")
         data = {"persisted": True, "response": result, "broadcast_pending": False,
                 "confirmed": False}
         try:
@@ -242,7 +243,7 @@ def register(mcp, get_ctx) -> None:
             payload["characterId"] = character_id
         if controlled_by is not None:
             payload["controlledBy"] = controlled_by
-        result = ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{map_id}/tokens", payload)
+        result = ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens", payload)
         return {**result, "persisted": True, "broadcast_confirmed": False}
 
     @mcp.tool(annotations=ToolAnnotations(
@@ -292,7 +293,7 @@ def register(mcp, get_ctx) -> None:
         if role not in {"DM", "PLAYER"}:
             raise ValueError(f"token_move requires DM/PLAYER; current role: {role or 'unknown'}. SPECTATOR cannot move tokens")
         result = ctx.client.put(
-            f"/api/campaigns/{ctx.campaign_id}/maps/{map_id}/tokens/{token_id}",
+            f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens/{segment(token_id)}",
             {"position": {"x": x, "y": y}})
         return {**result, "persisted": True, "broadcast_confirmed": False,
                 "note": "Persisted; broadcast not confirmed. REST updates do not automatically emit map.changed."}
@@ -471,7 +472,7 @@ def register(mcp, get_ctx) -> None:
         if "data" in data and not isinstance(data["data"], dict):
             raise ValueError("The sheet data patch must be an object; clearing the entire sheet is not allowed")
         ctx = get_ctx()
-        path = f"/api/characters/{character_id}"
+        path = f"/api/characters/{segment(character_id)}"
         with ctx._character_lock:
             payload = deepcopy(data)
             current = ctx.client.get(path)
@@ -547,7 +548,7 @@ def register(mcp, get_ctx) -> None:
         if assigned:
             return {**created, "assigned": True}
         try:
-            ctx.client.post(f"/api/characters/{character['id']}/assign", {"campaignId": ctx.campaign_id})
+            ctx.client.post(f"/api/characters/{segment(character['id'])}/assign", {"campaignId": ctx.campaign_id})
         except Exception as exc:
             from client import ApiError
             partial = {"created": True, "assigned": False, "character": character}
@@ -596,7 +597,7 @@ def register(mcp, get_ctx) -> None:
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
-        tpl = ctx.client.get(f"/api/campaigns/{ctx.campaign_id}/creatures/{creature_id}")
+        tpl = ctx.client.get(f"/api/campaigns/{ctx.campaign_id}/creatures/{segment(creature_id)}")
         creature = tpl.get("creature", tpl)
         name = creature.get("name", "creature")
         image_url = (creature.get("imageUrl") or creature.get("tokenImageUrl")
@@ -609,7 +610,7 @@ def register(mcp, get_ctx) -> None:
             "size": {"width": 1, "height": 1},
             "layer": "token", "visible": True,
         }
-        return ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{map_id}/tokens", payload)
+        return ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens", payload)
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=True,
@@ -668,7 +669,7 @@ def register(mcp, get_ctx) -> None:
             payload["saveState"] = save_state
             if notes is not None:
                 payload["notes"] = notes
-        return ctx.client.put(f"{path}/sessions/{active['id']}/{action}", payload)
+        return ctx.client.put(f"{path}/sessions/{segment(active['id'])}/{action}", payload)
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=False,
@@ -750,7 +751,6 @@ def register(mcp, get_ctx) -> None:
         receipt; REST permission and resource errors retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        from tools.document_tools import segment
         ctx = get_ctx()
         return ctx.client.delete(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}")
 
@@ -781,7 +781,6 @@ def register(mcp, get_ctx) -> None:
         permission and resource errors retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        from tools.document_tools import segment
         ctx = get_ctx()
         return ctx.client.delete(
             f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens/{segment(token_id)}")
@@ -807,5 +806,4 @@ def register(mcp, get_ctx) -> None:
         {message} in data; REST permission and resource errors retain diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        from tools.document_tools import segment
         return get_ctx().client.delete(f"/api/characters/{segment(character_id)}")

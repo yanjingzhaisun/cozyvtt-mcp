@@ -7,6 +7,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ### Fixed
 
+- Encode resource IDs consistently in character, map, token, creature and dependent session/assignment REST paths. Malformed IDs can no longer normalize to another resource; valid identifiers and tool signatures remain unchanged.
+
 - Preserve login Retry-After across failed context cleanup, including HTTP-date values. A new context cannot bypass a longer server cooldown.
 - Stop password attempts after login HTTP 401 until corrected credentials are loaded by restarting the bridge. This covers startup, keepalive and reconnect recovery and avoids repeatedly triggering CozyVTT v1.5.3's per-account wrong-password limit. Transient failures retain bounded cooldown recovery; business-request 401 retains its one-retry policy.
 - Reject malformed business REST responses instead of reporting HTML, empty HTTP 200 or non-object JSON as a successful document/map write. Preserve status with `INVALID_RESPONSE`, warn that writes are unconfirmed, and prevent subsequent map broadcasts without replaying writes. Raw content, ETag/304, empty HTTP 204 and `/health` reachability behavior remain covered.

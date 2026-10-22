@@ -61,6 +61,8 @@ annotations, and names remain unchanged.
 
 ## 1. Authentication and REST client
 
+Resource IDs in REST paths are encoded as individual URL segments, including IDs returned by upstream for dependent writes. Empty IDs and dot/dot-dot segments are rejected; caller text must not normalize to a different resource. Configured campaign IDs remain trusted configuration.
+
 - `POST /api/auth/login`, JSON email/password/rememberMe=true; store session Cookies in requests.Session. Session requests and login are serialized for thread safety.
 - Lazy initialization; after login, start a `GET /api/auth/ping` keepalive every 10 minutes. Transient initialization failures can be retried after at least 180 seconds; preserve a longer login Retry-After deadline when discarding the failed context.
 - Login HTTP 401 stops further password attempts for this bridge process, including initialization, keepalive and WS recovery. Correct the configured credentials and restart the bridge to retry. This avoids repeated wrong passwords triggering the v1.5.3 account limit (10 failures/hour); ordinary business-request 401 remains eligible for one bounded re-login/retry. Source: [v1.5.3 auth routes](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/routes/auth.ts).
