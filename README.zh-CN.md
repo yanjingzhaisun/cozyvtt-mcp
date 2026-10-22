@@ -68,6 +68,8 @@ token 数按 `bytes // 4` 估算，并非 tokenizer 实测。
 
 | cozyvtt-mcp | CozyVTT | 说明 |
 |---|---|---|
+| **0.6.1** | **v1.5.3**（`1dd6bcc`） | 仅修改工具脚本的补丁：支持配置冒烟版本绑定及离线部署证据校验。Python 3.12.13 下 503 项离线测试通过，包含 v0.6.0 的契约覆盖；41 个运行时工具及参数模式不变。本次补丁未执行新的真实战役冒烟。 |
+| **0.6.0** | **v1.5.3**（`1dd6bcc`） | 离线审查 v1.5.0→v1.5.3 的 REST/WS 文档及实现：按 scope 判定文档编辑权限、守密人笔记过滤、新输入限制、保守骰子节流及 `campaign.access.revoked`。Python 3.12.13 下 456 项离线测试通过；41 个工具及参数模式不变。该版未执行 v1.5.3 真实战役冒烟；v1.5.0 是其最后记录的真实冒烟基线。 |
 | **0.5.0** | **v1.5.0**（`b03e287`） | 精确版本基线。Python 3.12.13 下离线 379 项通过（89 项适配 + 62 项冒烟助手 + 228 项历史回归）；已记录的 2026-10-04 15:44 CST DM 只读 REST/被动 WS 冒烟：16/16 项通过，含清理后的退出证据及实际退出码 0。部署版本身份由操作员确认。 |
 | **0.4.0** | **v1.2.2 / v1.4.0** | 双基线。工具集预设，加 `map_create`/`map_delete`/`token_delete`/`character_delete`。离线契约 228/228；`Dockerfile` 已在真 `python:3.12-slim` rootfs 内逐层校验并重放，空环境下可启动并列出 41 个工具。本版未做真实战役验证，也未构建 OCI 镜像（构建宿主没有 Docker daemon）。 |
 | **0.3.0** | **v1.2.2 / v1.4.0** | 双基线。参数描述、MCP annotations、容器镜像。离线 176/176；镜像已构建并空环境启动（37 工具）。未做真实战役验证。 |
@@ -78,7 +80,7 @@ token 数按 `bytes // 4` 估算，并非 tokenizer 实测。
 
 兼容表描述的是已支持的契约，不是推断的服务器版本。新功能在确认可用前一律报告 `unknown`；空列表或业务 404 不能作为路由不存在的证据。完整 41 工具契约见 [SPEC v2](SPEC.md)。
 
-当前工作还包含 [CozyVTT v1.5.3](https://github.com/CheekyChinchilla/CozyVTT/releases/tag/v1.5.3) 的源码审查与部分离线回归：权限撤销、登录恢复、权限元数据、校验诊断和返回的 token 坐标。完整兼容性与真实运行行为仍未经验证；详见[未发布变更](CHANGELOG.md#unreleased)。
+当前默认基线为 CozyVTT v1.5.3。其部分离线契约覆盖不构成完整兼容性或真实运行行为认证；各版本的验证证据见 [CHANGELOG.md](CHANGELOG.md#060--2026-10-23)。
 
 ## 功能
 
@@ -149,7 +151,7 @@ MCP client (stdio)
 ## 环境要求
 
 - Python ≥ 3.11
-- 一个 CozyVTT v1.5.0 实例（当前固定主基线），以及你的账号在目标战役中拥有各工具所需权限
+- 一个 CozyVTT v1.5.3 实例（当前默认基线；参见[兼容性证据及限制](#兼容性)），以及你的账号在目标战役中拥有各工具所需权限
 - [uv](https://docs.astral.sh/uv/)（推荐）或 pip
 
 ## 安装
@@ -163,8 +165,8 @@ uv sync   # 或: python -m venv .venv && .venv/bin/pip install fastmcp requests 
 ### Docker (stdio)
 
 ```bash
-docker build -t cozyvtt-mcp:0.5.0 .
-docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.5.0
+docker build -t cozyvtt-mcp:0.6.1 .
+docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.6.1
 ```
 
 Use `-i` to keep stdin open; MCP uses stdin/stdout, without a network port or TTY.
@@ -210,15 +212,46 @@ mcp_servers:
 ## 测试
 
 ```bash
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest -q
 ```
 
-对真实实例的只读冒烟：
+带防护的冒烟助手保留原文件名 `scripts/smoke_v150.py`，支持明确指定上游版本绑定。`--deployed-version` 默认为 `v1.5.3`；`--deployed-revision` 默认为 `1dd6bccd536afe1defc48dfc42378653e86d6343`，必须是完整的 40 位十六进制修订号。非空版本号和修订号必须与 `--deployment-evidence` 所指定 JSON 文件中的 `cozyvtt_version`、`source_revision` 完全一致；报告也会记录这两个值。测试旧版或其他修订时，同时指定两个参数并提供匹配的证据。
+
+在仓库外创建以下结构的证据文件，将 `evidence` 替换为操作员实际核实部署身份的记录，禁止包含凭证：
+
+```json
+{
+  "cozyvtt_version": "v1.5.3",
+  "source_revision": "1dd6bccd536afe1defc48dfc42378653e86d6343",
+  "evidence": "替换为操作员实际核实部署身份的记录"
+}
+```
+
+真实运行前先离线检查版本绑定：
 
 ```bash
-COZYVTT_SMOKE=1 COZYVTT_URL=... COZYVTT_EMAIL=... COZYVTT_PASSWORD=... \
-  COZYVTT_CAMPAIGN_ID=... .venv/bin/python scripts/smoke.py
+COZYVTT_SMOKE=1 .venv/bin/python scripts/smoke_v150.py \
+  --dry-run --allow-login \
+  --deployed-version v1.5.3 \
+  --deployed-revision 1dd6bccd536afe1defc48dfc42378653e86d6343 \
+  --deployment-evidence /path/to/deployment-evidence.json \
+  --report /path/to/smoke-dry-run.json
 ```
+
+`--dry-run` 校验证据时不读取凭证、不初始化桥、不访问网络。报告明确标记为演练，不证明真实兼容性。此模式仍需 `COZYVTT_SMOKE=1`、明确选择 `--cookie-file` 或 `--allow-login`、证据文件及报告路径。
+
+获得真实实例只读冒烟授权后，按[配置](#配置)一节设置 `COZYVTT_URL`、`COZYVTT_CAMPAIGN_ID`、`COZYVTT_EMAIL`、`COZYVTT_PASSWORD` 环境变量，再执行：
+
+```bash
+COZYVTT_SMOKE=1 .venv/bin/python scripts/smoke_v150.py \
+  --allow-login \
+  --deployed-version v1.5.3 \
+  --deployed-revision 1dd6bccd536afe1defc48dfc42378653e86d6343 \
+  --deployment-evidence /path/to/deployment-evidence.json \
+  --report /path/to/smoke-report.json
+```
+
+也可将 `--allow-login` 换成 `--cookie-file /path/to/session-cookie.txt`：文件必须位于仓库外且权限为 `0600`；助手没有默认凭证路径。仅在被动 WS 观察也获授权时加 `--ws`。HTTP/WS 白名单、单次登录/连接限制、只读状态比较及清理检查均保留。部署身份由操作员确认；`/health` 不负责发现服务器版本。
 
 （`scripts/smoke_write.py` 会写聊天、一颗公骰和一颗暗骰——只在一次性测试战役里手动跑。它校验发送者与唯一 purpose；要证明玩家收不到暗骰，还需一个独立的玩家连接。）
 

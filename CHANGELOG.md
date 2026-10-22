@@ -3,6 +3,24 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions follow semver.
 
+## [0.6.1] — 2026-10-23
+
+### Fixed
+
+- Generalized the read-only smoke helper's deployment pin with `--deployed-version` and `--deployed-revision`, defaulting to CozyVTT v1.5.3 (`1dd6bccd536afe1defc48dfc42378653e86d6343`). Deployment evidence must match both supplied values; the report records that pin. The existing `scripts/smoke_v150.py` invocation path is retained and explicit pins can select other upstream revisions.
+
+### Added
+
+- `--dry-run` validates deployment evidence offline and writes a report identified as a dry run, before reading credentials or creating runtime/network objects. It retains the explicit authentication-mode choice and `COZYVTT_SMOKE=1` gate; it does not claim a live smoke result.
+
+### Changed
+
+- Updated English/Chinese smoke usage and the AI entry, and synchronized package metadata to 0.6.1 without dependency changes. This release changes tooling only: no runtime tool signatures or behavior changed. HTTP/WS allowlists, read-only enforcement, the offline TCP guard, login gating and live teardown remain unchanged.
+
+### Verified
+
+- 503 offline tests passed on Python 3.12.13 (456 baseline + 39 pin cases + 8 mocked workflow cases); the targeted smoke/adaptation suite passed 198 tests. Seven CLI dry-run cases verified the retained filename with defaults, explicit v1.5.3, v1.5.3 with `--ws`, explicit v1.5.0 and a custom pin, plus rejection of mismatched CLI/evidence revisions. A socket audit hook recorded zero socket operations. No new live campaign run or dependency update was performed.
+
 ## [0.6.0] — 2026-10-23
 
 ### Changed
@@ -138,6 +156,7 @@ CozyVTT v1.4.0 support. Dual baseline: v1.2.2 and v1.4.0. Adaptation driven by a
 - Auth discipline: `rememberMe` login, 10-min keepalive, ≥3-min re-login spacing, 429 exponential backoff.
 - WS listener with 500-event ring buffer, single reconnect worker, `events_poll` cursor semantics.
 
+[0.6.1]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.6.0...v0.6.1
 [0.4.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/yanjingzhaisun/cozyvtt-mcp/releases/tag/v0.2.1

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Guarded, read-only CozyVTT v1.5.0 smoke check. Importing this module is inert."""
+"""Guarded, read-only smoke check for a pinned CozyVTT deployment.
+
+Defaults to v1.5.3; the historical script name remains supported.
+Importing this module is inert.
+"""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +22,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-REVISION = 'b03e287d223f0be2e49c4dd78c1b19691bf076ff'
+VERSION = 'v1.5.3'
+REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
 READ_PATHS = ('/api/auth/me', '/api/campaigns/', '/api/campaigns/{id}/messages',
               '/api/campaigns/{id}/maps', '/api/campaigns/{id}/characters',
               '/api/campaigns/{id}/creatures', '/api/assets',
@@ -31,12 +36,19 @@ def parse_args(argv=None):
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--cookie-file')
     mode.add_argument('--allow-login',action='store_true')
-    p.add_argument('--deployed-revision',required=True)
+    p.add_argument('--deployed-version',default=VERSION,
+                   help=f'expected deployment version (default: {VERSION})')
+    p.add_argument('--deployed-revision',default=REVISION,
+                   help=f'expected full upstream commit (default: {REVISION})')
     p.add_argument('--deployment-evidence',required=True)
     p.add_argument('--report',required=True)
     p.add_argument('--ws',action='store_true')
+    p.add_argument('--dry-run',action='store_true',
+                   help='validate deployment evidence offline without reading credentials or connecting')
     a=p.parse_args(argv)
-    if a.deployed_revision != REVISION: p.error('deployed revision does not match pinned v1.5.0')
+    if not a.deployed_version.strip(): p.error('deployed version must not be empty')
+    if not re.fullmatch(r'[0-9a-fA-F]{40}',a.deployed_revision):
+        p.error('deployed revision must be a full 40-character hexadecimal commit')
     return a
 
 
@@ -321,12 +333,14 @@ def main(argv=None):
             error_printed=True
         finally:
             if args is not None:
-                teardown,clean=cleanup_resources(resources,args.ws)
+                teardown,clean=cleanup_resources(resources,args.ws and not args.dry_run)
                 if not clean and status==0: status=1
                 report=resources.get('report',{'checks':[['smoke_completed',False]],
                                               'error':'operation incomplete (details redacted)'})
                 report['checks'].append(['teardown',clean])
-                report.update(teardown=teardown,exit_status=status,
+                report.update(cozyvtt_version=args.deployed_version,source_revision=args.deployed_revision,
+                              mode='dry-run' if args.dry_run else 'live-smoke',
+                              teardown=teardown,exit_status=status,
                               verdict='PASS' if status==0 else 'SKIP' if status==2 else 'FAIL')
                 print('teardown: '+('PASS' if clean else 'FAIL')+' '+json.dumps(teardown,sort_keys=True))
                 try:
@@ -343,9 +357,16 @@ def run(args,resources):
     try:
         evidence=json.loads(Path(args.deployment_evidence).read_text())
     except Exception:
+        resources['report']={'checks':[('deployment_evidence',False)]}
         print('SKIP prerequisite: deployment evidence unavailable'); return 2
-    if not isinstance(evidence,dict) or evidence.get('cozyvtt_version')!='v1.5.0' or evidence.get('source_revision')!=REVISION or not evidence.get('evidence'):
-        print('SKIP prerequisite: deployment evidence does not attest pinned v1.5.0'); return 2
+    if (not isinstance(evidence,dict) or evidence.get('cozyvtt_version')!=args.deployed_version
+            or evidence.get('source_revision')!=args.deployed_revision or not evidence.get('evidence')):
+        resources['report']={'checks':[('deployment_evidence',False)]}
+        print('SKIP prerequisite: deployment evidence does not attest requested version/revision'); return 2
+    if args.dry_run:
+        resources['report']={'checks':[('deployment_evidence',True)],'requests':[],'ws_emits':[]}
+        print('PASS dry-run: deployment evidence matches requested pin; no network attempted')
+        return 0
     base=os.environ.get('COZYVTT_URL','').rstrip('/'); cid=os.environ.get('COZYVTT_CAMPAIGN_ID')
     if not base or not cid: print('SKIP prerequisite: URL or campaign unset'); return 2
     from http.cookiejar import MozillaCookieJar
@@ -485,7 +506,7 @@ def run(args,resources):
     def safe_path(path):
         path=path.replace(cid,'{campaignId}')
         return re.sub(r'(/maps/)[^/]+$',r'\1{mapId}',path)
-    report={'cozyvtt_version':'v1.5.0','source_revision':REVISION,'checks':checks,
+    report={'cozyvtt_version':args.deployed_version,'source_revision':args.deployed_revision,'checks':checks,
             'verdict':'PASS' if all(ok for _,ok in checks) else 'FAIL',
             'authentication':'login' if args.allow_login else 'cookie','permission_class':'read-only','ws':args.ws,
             'before_after_unchanged':unchanged,'campaign_system':system if system=='CALL_OF_CTHULHU_7E' else None,'campaign_status_present':bool(campaign.get('status')),'role':role if role in ('DM','PLAYER','SPECTATOR') else None,

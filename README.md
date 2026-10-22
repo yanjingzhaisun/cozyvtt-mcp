@@ -70,6 +70,7 @@ character ID. `character_delete` permanently deletes an owned sheet. Add `roster
 
 | cozyvtt-mcp | CozyVTT | Notes |
 |---|---|---|
+| **0.6.1** | **v1.5.3** (`1dd6bcc`) | Tooling-only patch: configurable smoke pins and offline deployment-evidence validation. 503 offline tests on Python 3.12.13, including the v0.6.0 contract coverage; 41 runtime tools and parameter schemas unchanged. No new live campaign run performed for this patch. |
 | **0.6.0** | **v1.5.3** (`1dd6bcc`) | Offline review of v1.5.0→v1.5.3 (REST/WS docs + implementation): scope-aware document edits, Keeper-note filtering, newer input limits, conservative dice throttling, `campaign.access.revoked`. 456 offline tests on Python 3.12.13; 41 tools and parameter schemas unchanged. No live v1.5.3 campaign run; v1.5.0 remains the last live-smoked baseline. |
 | **0.5.0** | **v1.5.0** (`b03e287`) | Exact pinned baseline. 379 offline tests on Python 3.12.13 (89 adaptation + 62 helper + 228 historical); recorded 2026-10-04 15:44 CST DM read-only REST/passive WS smoke: 16/16 checks, post-cleanup teardown and observed exit 0. Deployment identity is operator-attested. |
 | **0.4.0** | **v1.2.2 / v1.4.0** | Dual baseline. Tool-set presets plus `map_create`/`map_delete`/`token_delete`/`character_delete`. Offline contract suite 228/228; the `Dockerfile` was replayed inside the real `python:3.12-slim` rootfs (hash-checked layers) and boots with no environment set, listing 41 tools. No live campaign run, and no OCI image was built (no Docker daemon on the build host). |
@@ -81,7 +82,7 @@ The recorded DM run used `CALL_OF_CTHULHU_7E` in PREPARATION: 22 requests (1 log
 
 The compatibility table describes supported contracts, not an inferred server version. New feature availability is `unknown` until established; an empty list or a business 404 is not evidence that the route is missing. See [SPEC v2](SPEC.md) for the complete 41-tool contract.
 
-Current work also includes source review and selected offline regressions for [CozyVTT v1.5.3](https://github.com/CheekyChinchilla/CozyVTT/releases/tag/v1.5.3): access revocation, login recovery, permission metadata, validation diagnostics and returned token coordinates. Full compatibility and live behavior remain unverified; see [Unreleased](CHANGELOG.md#unreleased).
+The current default baseline is CozyVTT v1.5.3. Its selected offline contract coverage does not certify full compatibility or live behavior; see the versioned evidence in [CHANGELOG.md](CHANGELOG.md#060--2026-10-23).
 
 ## Features
 
@@ -152,7 +153,7 @@ Design notes:
 ## Requirements
 
 - Python ≥ 3.11
-- A CozyVTT v1.5.0 instance (the primary pinned baseline) and a campaign where your account has the permissions required by the tools
+- A CozyVTT v1.5.3 instance (the current default baseline; see [compatibility evidence and limits](#compatibility)) and a campaign where your account has the permissions required by the tools
 - [uv](https://docs.astral.sh/uv/) (recommended) or pip
 
 ## Install
@@ -166,8 +167,8 @@ uv sync   # or: python -m venv .venv && .venv/bin/pip install fastmcp requests "
 ### Docker (stdio)
 
 ```bash
-docker build -t cozyvtt-mcp:0.6.0 .
-docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.6.0
+docker build -t cozyvtt-mcp:0.6.1 .
+docker run --rm -i --env-file /path/to/cozyvtt.env cozyvtt-mcp:0.6.1
 ```
 
 Use `-i` to keep stdin open; MCP uses stdin/stdout, without a network port or TTY.
@@ -185,7 +186,7 @@ mainland China can use a mirror, which serves byte-identical files (the hashes s
 verify):
 
 ```bash
-docker build --build-arg WHEEL_BASE=https://mirrors.aliyun.com/pypi/packages -t cozyvtt-mcp:0.5.0 .
+docker build --build-arg WHEEL_BASE=https://mirrors.aliyun.com/pypi/packages -t cozyvtt-mcp:0.6.1 .
 ```
 
 `scripts/docker_requirements.py --wheel-base ""` keeps the lock file's own URLs.
@@ -224,15 +225,46 @@ Any stdio-capable client: command = the venv python, args = `server.py`, env as 
 ## Testing
 
 ```bash
-.venv/bin/python -m pytest
+.venv/bin/python -m pytest -q
 ```
 
-Read-only smoke test against a live instance:
+The guarded smoke helper retains its original `scripts/smoke_v150.py` filename and accepts any explicit upstream pin. `--deployed-version` defaults to `v1.5.3`; `--deployed-revision` defaults to `1dd6bccd536afe1defc48dfc42378653e86d6343` and requires a full 40-character hexadecimal revision. The nonempty version and revision must exactly match `cozyvtt_version` and `source_revision` in the JSON file supplied with `--deployment-evidence`. Both values are emitted in the report. To smoke an older or different revision, supply both flags and its matching evidence.
+
+Create an evidence file outside the repository using this structure, replacing `evidence` with the actual operator verification record (never credentials):
+
+```json
+{
+  "cozyvtt_version": "v1.5.3",
+  "source_revision": "1dd6bccd536afe1defc48dfc42378653e86d6343",
+  "evidence": "Replace with the operator's deployment verification record"
+}
+```
+
+Check the pin offline before a live run:
 
 ```bash
-COZYVTT_SMOKE=1 COZYVTT_URL=... COZYVTT_EMAIL=... COZYVTT_PASSWORD=... \
-  COZYVTT_CAMPAIGN_ID=... .venv/bin/python scripts/smoke.py
+COZYVTT_SMOKE=1 .venv/bin/python scripts/smoke_v150.py \
+  --dry-run --allow-login \
+  --deployed-version v1.5.3 \
+  --deployed-revision 1dd6bccd536afe1defc48dfc42378653e86d6343 \
+  --deployment-evidence /path/to/deployment-evidence.json \
+  --report /path/to/smoke-dry-run.json
 ```
+
+`--dry-run` checks evidence without reading credentials, initializing the bridge, or contacting the network. Its report is identified as a dry run and does not prove live compatibility. It still requires `COZYVTT_SMOKE=1`, an explicit `--cookie-file` or `--allow-login` choice, evidence, and a report path.
+
+For an authorized live read-only smoke, set `COZYVTT_URL`, `COZYVTT_CAMPAIGN_ID`, `COZYVTT_EMAIL` and `COZYVTT_PASSWORD` in the environment as described under [Configuration](#configuration), then run:
+
+```bash
+COZYVTT_SMOKE=1 .venv/bin/python scripts/smoke_v150.py \
+  --allow-login \
+  --deployed-version v1.5.3 \
+  --deployed-revision 1dd6bccd536afe1defc48dfc42378653e86d6343 \
+  --deployment-evidence /path/to/deployment-evidence.json \
+  --report /path/to/smoke-report.json
+```
+
+Alternatively, replace `--allow-login` with `--cookie-file /path/to/session-cookie.txt`: the file must be outside the repository with mode `0600`; no default credential path exists. Add `--ws` only when passive WS observation is authorized. The helper retains its HTTP/WS allowlists, single-login/connection limits, read-only state comparisons and teardown checks. Deployment identity is operator-attested; `/health` does not discover the server version.
 
 (`scripts/smoke_write.py` writes chat, a public roll, and a secret roll — run it manually and only on a throwaway campaign. It checks sender and unique purpose; proving that players do not receive secret rolls additionally requires an independent player connection.)
 

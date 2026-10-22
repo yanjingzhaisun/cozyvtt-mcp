@@ -555,7 +555,9 @@ def test_rest_v150_dm_token_move_on_noncurrent_map_keeps_rest_route():
 @pytest.mark.parametrize('args', [[], ['--allow-login','--cookie-file','x']])
 def test_smoke_guard_prerequisites(args):
     from scripts.smoke_v150 import parse_args
-    with pytest.raises(SystemExit): parse_args(args)
+    with pytest.raises(SystemExit):
+        parse_args([*args, '--deployment-evidence', 'offline-evidence.json',
+                    '--report', 'offline-report.json'])
 
 
 def test_smoke_guard_blocks_mutations_before_transport():

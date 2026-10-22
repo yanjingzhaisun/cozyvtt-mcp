@@ -1,11 +1,13 @@
 ---
-KEYWORD_EN: CozyVTT,MCP,AI,Onboarding,TaskRouting
-KEYWORD_CN: 虚拟桌面,模型上下文协议,智能体入口,任务路由
+KEYWORD_EN: CozyVTT,MCP,AI,Onboarding,TaskRouting,SmokeTesting
+KEYWORD_CN: 虚拟桌面,模型上下文协议,智能体入口,任务路由,冒烟测试
 ---
 
 # AI developer entry
 
-**Preserve the bridge contract before extending it.** cozyvtt-mcp is a Python FastMCP **stdio** bridge exposing **41 tools** for an AI DM/KP to operate one CozyVTT campaign. The current release is v0.6.0; read [pyproject.toml](../pyproject.toml) for package metadata and [README compatibility](../README.md#compatibility) for tested upstream baselines. The v1.5.0 pinned source evidence is indexed in [ForAI/00_Index.md](00_Index.md#local-research-and-authoring-sources). The bridge transports server-authoritative rolls and state; it does not implement game-rule calculations.
+**Preserve the bridge contract before extending it.** cozyvtt-mcp is a Python FastMCP **stdio** bridge exposing **41 tools** for an AI DM/KP to operate one CozyVTT campaign. The current release is v0.6.1; read [pyproject.toml](../pyproject.toml) for package metadata and [README compatibility](../README.md#compatibility) for tested upstream baselines. The v1.5.0 pinned source evidence is indexed in [ForAI/00_Index.md](00_Index.md#local-research-and-authoring-sources). The bridge transports server-authoritative rolls and state; it does not implement game-rule calculations.
+
+For smoke tooling, follow [README testing](../README.md#testing). The retained `scripts/smoke_v150.py` entry accepts `--deployed-version` and `--deployed-revision`, defaulting to CozyVTT v1.5.3 (`1dd6bccd536afe1defc48dfc42378653e86d6343`). Deployment evidence must match both values. Use `--dry-run` for offline pin validation; a live smoke remains a separate, explicitly authorized action under P18.
 
 ## Start here
 

@@ -21,6 +21,8 @@ ENV = {'COZYVTT_SMOKE': '1', 'COZYVTT_URL': 'http://example.invalid',
 COOKIE = 'PRIVATE-COOKIE-SENTINEL'
 SECRETS = (*[ENV[k] for k in ('COZYVTT_CAMPAIGN_ID', 'COZYVTT_EMAIL', 'COZYVTT_PASSWORD')], COOKIE)
 CP = '/api/campaigns/' + ENV['COZYVTT_CAMPAIGN_ID']
+BASELINE_VERSION = 'v1.5.3'
+BASELINE_REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
 # Includes startup/login, every direct snapshot/read site and each registered read.
 FAILURES = ['startup', 'login_body', 'cookie_load', 'cleanup',
             'POST:/api/auth/login:1', 'GET:/api/auth/me:1',
@@ -33,15 +35,17 @@ FAILURES = ['startup', 'login_body', 'cookie_load', 'cleanup',
             'report_write']
 
 
-def exercise(tmp_path, scenario='valid', ws=False):
+def exercise(tmp_path, scenario='valid', ws=False, *, version=BASELINE_VERSION,
+             revision=BASELINE_REVISION, explicit_version=False):
     """Use source-shaped synthetic responses; return only captured offline evidence."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     evidence = tmp_path / 'deployment.json'
-    evidence.write_text(json.dumps({'cozyvtt_version': 'v1.5.0',
-                                   'source_revision': smoke.REVISION, 'evidence': 'offline synthetic'}))
+    evidence.write_text(json.dumps({'cozyvtt_version': version,
+                                   'source_revision': revision, 'evidence': 'offline synthetic'}))
     report_path = tmp_path / 'report.json'
-    args = ['--allow-login', '--deployed-revision', smoke.REVISION,
+    args = ['--allow-login', '--deployed-revision', revision,
             '--deployment-evidence', str(evidence), '--report', str(report_path)]
+    if explicit_version: args += ['--deployed-version', version]
     if ws: args.append('--ws')
     campaign = {'id': ENV['COZYVTT_CAMPAIGN_ID'], 'status': 'PREPARATION',
                 'currentMapId': 'm1', 'gameSystem': 'CALL_OF_CTHULHU_7E', 'userRole': 'DM'}
@@ -200,6 +204,28 @@ def test_smoke_privacy_info_success_log(tmp_path):
     result = exercise(tmp_path)
     assert result['code'] == 0
     assert not any(secret in result['logs'] for secret in SECRETS)
+
+
+@pytest.mark.parametrize('ws', [False, True])
+@pytest.mark.parametrize('version,revision,explicit_version', [
+    (BASELINE_VERSION, BASELINE_REVISION, False),
+    (BASELINE_VERSION, BASELINE_REVISION, True),
+    ('v1.5.0', 'b03e287d223f0be2e49c4dd78c1b19691bf076ff', True),
+    ('synthetic-future-release', 'a' * 40, True),
+])
+def test_smoke_reports_selected_deployment_pin(tmp_path, ws, version, revision, explicit_version):
+    result = exercise(tmp_path, ws=ws, version=version, revision=revision,
+                      explicit_version=explicit_version)
+    assert result['code'] == 0
+    report = result['report']
+    assert report['mode'] == 'live-smoke'
+    assert report['cozyvtt_version'] == version
+    assert report['source_revision'] == revision
+    assert report['verdict'] == 'PASS'
+    assert report['permission_class'] == 'read-only'
+    assert result['requests']  # Exercise the mocked read workflow, not just preflight.
+    assert report['ws_emits'] == (['authenticate', 'initiative.request_state'] if ws else [])
+    assert report['teardown']['session_closed'] is True
 
 
 @pytest.mark.parametrize('scenario', [
