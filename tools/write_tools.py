@@ -101,7 +101,9 @@ def register(mcp, get_ctx) -> None:
         Authenticated campaign users may roll. Public rolls broadcast to the campaign;
         v1.5.0 permits DM and PLAYER rolls, not spectators; secret routing and the shared user budget remain server-authoritative.
         Each send creates a new roll; never retry on missing results. Calls queue with a
-        2.1-second minimum between actual sends; upstream allows 30 rolls/minute/user.
+        2.1-second minimum between actual sends, retaining the older 30/minute policy.
+        Newer servers allow higher rates but cap characterName at 200 and purpose at
+        300 characters; server errors remain visible through events_poll.
         The bridge performs no random generation or rules calculations.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
@@ -224,6 +226,8 @@ def register(mcp, get_ctx) -> None:
         existing token, and character_create when a new sheet is needed. This creates only
         a token; character_id optionally links an existing sheet. Position uses map units;
         upstream checks map bounds and layer. Width/height are integer sizes in 1..10.
+        Newer servers require whole-square coordinates and clamp the token footprint;
+        use returned coordinates and preserve server refusals instead of rounding input.
         visible and controlled_by govern display/control subject to server permissions. When controlled_by is omitted, v1.5.0 may autoassign the bound character owner; null means omit the wire field, not send null. Image access and campaign assignment remain upstream checks.
         REST returns persisted=true,broadcast_confirmed=false; inspect events_poll or the
         VTT for visibility, since persistence does not confirm a broadcast. Every accepted
@@ -284,6 +288,8 @@ def register(mcp, get_ctx) -> None:
         itself emit map.changed. On both REST and WS token.move, PLAYER must use the
         current campaign map; DM may use any map of this campaign. Upstream applies
         control, plane, and session-state restrictions; returned token fields may be null.
+        Newer servers require whole-square coordinates and may clamp the footprint at
+        map edges. Read the returned position rather than assuming the requested one.
         Inspect events_poll or the VTT before assuming others
         saw the move; this result is not a correlated broadcast ACK.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
@@ -713,7 +719,9 @@ def register(mcp, get_ctx) -> None:
         Use map_list to inspect existing maps and map_switch to activate one; creation
         does not switch the current map. This creates a map with empty tokens and
         annotations, not an uploaded image. Upstream checks image access and normalizes
-        asset URLs. Each accepted call creates another map; do not blindly retry an
+        asset URLs. Newer servers require MAP image assets, cap width/height at 500
+        squares, and default grid sizes outside 10..500 to 50. These limits are
+        server-enforced. Each accepted call creates another map; do not blindly retry an
         uncertain result. CozyVTT supplies fogEnabled, globalIllumination, and explorationEnabled defaults (false); this tool intentionally has no inputs for them. Returns upstream {map} in data without a broadcast receipt.
         REST validation and permission errors retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional

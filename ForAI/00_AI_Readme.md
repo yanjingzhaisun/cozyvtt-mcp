@@ -61,4 +61,4 @@ This is a navigation checklist, not a second copy of the rules. Every change MUS
 
 For v0.3.0 metadata decisions, accuracy findings, and offline verification, see [TDQS_Quality_Report.md](TDQS_Quality_Report.md).
 
-Current baseline: 228 offline tests. Tool or behavior changes may legitimately change that count; never delete coverage merely to retain it. Commands, limits, and evidence reporting are defined once in P18.
+Historical v0.5.0 baseline: 379 offline tests; subsequent regressions extend it. Tool or behavior changes may legitimately change that count; never delete coverage merely to retain it. Commands, limits, and evidence reporting are defined once in P18.

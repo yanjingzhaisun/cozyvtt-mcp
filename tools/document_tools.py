@@ -319,10 +319,12 @@ def register(mcp, get_ctx):
             )),
         ],
     ) -> dict:
-        """Replace an entire txt/md document's content (uploader/admin only).
+        """Replace an entire txt/md document's content with upstream-enforced edit rights.
         Use document_read first to avoid losing text; use document_create for a new asset or
         document_upload for PDF. This is replacement, not merge-patching, and cannot edit
-        PDF content. Empty content clears the text. Repeated writes can update metadata or
+        PDF content. Consult campaign_document_list's canEdit when supplied; rights depend
+        on asset scope and current membership, not uploader identity alone.
+        Empty content clears the text. Repeated writes can update metadata or
         notifications; no full-operation idempotency is promised. Returns upstream REST data.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""

@@ -12,7 +12,7 @@ from ws_listener import WSListener
 
 log = logging.getLogger("cozyvtt.tools")
 
-DICE_MIN_INTERVAL = 2.1  # Dice WS limit: 30/min; minimum client interval: 2.1s
+DICE_MIN_INTERVAL = 2.1  # Retain the older 30/min budget even when newer servers permit more.
 
 # Upstream GameSystem enum (backend/prisma/schema.prisma)
 SYSTEM_DND5E = "DND_5E"

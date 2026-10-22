@@ -78,6 +78,8 @@ token 数按 `bytes // 4` 估算，并非 tokenizer 实测。
 
 兼容表描述的是已支持的契约，不是推断的服务器版本。新功能在确认可用前一律报告 `unknown`；空列表或业务 404 不能作为路由不存在的证据。完整 41 工具契约见 [SPEC v2](SPEC.md)。
 
+当前工作还包含 [CozyVTT v1.5.3](https://github.com/CheekyChinchilla/CozyVTT/releases/tag/v1.5.3) 的源码审查与部分离线回归：权限撤销、登录恢复、权限元数据、校验诊断和返回的 token 坐标。完整兼容性与真实运行行为仍未经验证；详见[未发布变更](CHANGELOG.md#unreleased)。
+
 ## 功能
 
 41 个工具，工具体结果统一返回 `{ok, data?, error?}`；参数校验由 FastMCP 处理：
@@ -126,20 +128,22 @@ MCP client (stdio)
 - 资源 ID 只表示一个 URL 路径段。空 ID 与 `.`/`..` 会被拒绝；其他 ID 中的分隔符会被编码，避免无效 ID 经 URL 规范化后指向另一个资源。
 
 - 临时登录失败至少等待 180 秒，并遵守服务器更长的 `Retry-After`。登录返回 `401` 后停止密码重试；请修正配置凭据并重启桥。反复调用工具无法绕过此限制。
+- 保活不会延长登录的绝对有效期。登录到期的 `401` 最多尝试一次恢复；策略拒绝的 `403` 保留上游错误码。桥尚未实现 MFA 登录或启用流程。
+- 面向较新服务器，请使用整格 token 坐标、MAP 类型图片资产，以及宽高不超过 500 格的地图。网格大小建议为 10..500，超出时服务器可能改用 50。骰子标签中 `character_name` 不超过 200 字符、`purpose` 不超过 300 字符。桥保留服务器的拒绝信息及返回坐标，不会静默转换输入。
 - 业务 REST 响应格式无效时返回 `INVALID_RESPONSE` 和实际 HTTP 状态码。写入可能已发生，请先读取状态再决定是否重试。切换地图的 REST 响应无效时，不会继续发送 WS 广播。文档原文、条件读取和 `/health` 连通性检查保留各自的处理方式。
 
 - `dice_roll`、`chat_send`、`token_hp_update`、`initiative_manage`、`character_hitdice_spend` 返回 `sent: true`、`confirmed: false`、`status: "pending"`。业务广播与 `system.error` 用 `events_poll` 读；不要盲目重放写操作。两条基线都没有关联 ACK。骰子可带 `purpose` 与 `character_name`（线上 `characterName`）用于 Custom Roll 展示。Hit Dice 的花费、骰骰、回血是三个独立操作，不是事务；旧服务器可能静默忽略花费事件。
 - `events_poll` 最早未读优先。保存 `next_seq` 作为下次 `since`；`latest_seq` 是其兼容别名。`high_water_seq` 是缓冲高水位，不是分页游标。注意检查 `gap`、`cursor_reset`、`has_more`、`connected`、`authenticated`。
 - `character_update(character_id, data={"data": {"hp": {"current": 5}}})` 先递归合并卡面字段再 PUT。未指定的字段保留；数组/标量整体替换，`null` 为显式置空。顶层字段为 `name`、`data`、`tokenImageUrl`。每次更新都在进程锁内先读取，并在存在时原样发送 `updatedAt` 并发保护值。409 原样返回且不重试；时间戳缺失时保留旧版无保护路径。这只保护本工具 GET 后发生的并发修改，不保护更早读取形成的过期意图。上游解析校验可能丢弃固定系统未声明字段，即使桥在请求中保留这些字段。
-- `character_create` 先建卡、查 roster、确认未入列才 assign。assign 失败时错误信息带已建角色 ID：请在 UI 里 assign 该卡，别再建一张。CoC 的 conditions/Mythos/spells/appearance/notes 与 DND 的新旧生命骰字段在合并中都能存活；Keeper notes 对战役成员不保密。
+- `character_create` 先建卡、查 roster、确认未入列才 assign。assign 失败时错误信息带已建角色 ID：请在 UI 里 assign 该卡，别再建一张。CoC 的 conditions/Mythos/spells/appearance/notes 与 DND 的新旧生命骰字段在合并中都能存活；服务器可能隐藏 Keeper notes；不要补造未返回的私密字段。
 - `session_manage` 走 REST。pause/end 解析 `campaign.activeSession.id`；start 新建场次。end 接受 `notes`（≤2000 字，全战役可读）与 `save_state=true`。空 notes 不会清掉旧摘要；要清空用 `session_notes_update(session_id, notes="")`。`session_list` 的最近 50 条里可能含进行中场次。
-- Documents 的 scope 为 `USER`（个人）、`CAMPAIGN`、`GLOBAL`。`document_list` 过滤资产库；`campaign_document_list` 能发现被分享的私人文档。直接创建/编辑 txt/md 限 900 KiB UTF-8；文件上传走实例限额（默认 50 MiB）。PDF 内容不可编辑。unshare 只删一条 link，不能收回原生/global 来源的权限；`shared:false` 表示战役原生文档。删除会移除资产及其全部 links。
+- Documents 的 scope 为 `USER`（个人）、`CAMPAIGN`、`GLOBAL`。`document_list` 过滤资产库；`campaign_document_list` 能发现被分享的私人文档。直接创建/编辑 txt/md 限 900 KiB UTF-8；文件上传走实例限额（默认 50 MiB）。PDF 内容不可编辑。服务器提供 `canEdit`/`canChange` 时请参考这些字段；编辑权限取决于资产范围和当前成员身份。unshare 只删一条 link，不能收回原生/global 来源的权限；`shared:false` 表示战役原生文档。删除会移除资产及其全部 links。
 - WS 重连使用最新的、按 URL 过滤的 Cookie，并在战役认证后主动请求当前先攻状态。远程部署请用 HTTPS。
 - `chat_read` 用 `limit` + `cursor` 分页：先读最新一页，再把返回的 `pagination.nextCursor` 原样作 `cursor` 传入；`nextCursor` 为 `null` 即到底。无游标元数据的旧实例只服务最新一页，并如实返回「此实例不支持可靠的历史游标分页；仅可读取最新一页。」而不会重复同一页。
 - 文档原文读取保留 MIME 与 ETag。文本返回 `{mime_type,etag,content}`；PDF 写入项目 `downloads/<document_id>.pdf` 并返回 `{mime_type,etag,file_path,file_size}`。传 `etag` 走 `If-None-Match`；304 返回 `{not_modified:true}` 供调用方复用已有内容。downloads 已 gitignore，上游删除不会清掉本地副本。
-- REST `401` 会使现有 WS 认证与战役缓存失效；失去战役成员资格会取消 WS 认证（而不是反复重连）。`campaign_transfer_dm` 会清角色/系统缓存；`character.updated`、`campaign.dm.transferred`、`roster.updated`、`dice.historyCleared`、`campaign.role.changed`、`map:settings:updated`、`token:appeared`、`token:disappeared` 会被缓冲供 `events_poll` 读取。
+- REST `401` 会使现有 WS 认证与战役缓存失效；失去战役成员资格会取消 WS 认证并清除缓存权限；重连线程仍沿用现有的有上限退避。`campaign_transfer_dm` 会清角色/系统缓存；`character.updated`、`campaign.dm.transferred`、`roster.updated`、`dice.historyCleared`、`campaign.role.changed`、`map:settings:updated`、`token:appeared`、`token:disappeared`、`campaign.access.revoked` 会被缓冲供 `events_poll` 读取。权限撤销还会产生 `system.error`；只有退出登录会请求刷新凭据，且仍遵守冷却和登录拒绝限制。
 - `character_validate` 始终附 `validation_reliable:false`：CozyVTT v1.5.0 修复了 v1.4.0 的校验缺陷；因运行服务器可能未经版本确认，桥仍保留 false 标记。
-- `initiative_read(refresh=true)` 主动拉取最新状态，超时报告未知；REST 路径下 token 坐标是确定的。
+- `initiative_read(refresh=true)` 主动拉取最新状态，超时报告未知；请使用服务器返回的 token 坐标，因为服务器可能将位置限制在地图边界内。
 - 路由缺失型 404（上游原文恰好是 `The requested resource does not exist`）返回「当前 CozyVTT 实例未提供此功能；请升级到支持该功能的版本后重试。」；其他 404 返回「资源不存在或当前账号无权访问（HTTP 404）：<上游 message>」。错误 `data` 保留状态码与上游细节。向旧上传路由传 DOCUMENT 类型可能 400——原样返回该错误，不会换类型/scope 重试。
 
 ## 环境要求

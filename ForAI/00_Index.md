@@ -27,6 +27,7 @@ The package version and dependency facts live in [pyproject.toml](../pyproject.t
 ## Local research and authoring sources
 
 - Approved v1.5.0 adaptation design: `cozyvtt-mcp-upgrade-v1.5.0/design.md` in the sibling project directory; pinned upstream docs/source: the official CozyVTT checkout at v1.5.0 (`b03e287`) and v1.4.0 historical comparison.
+- 2026-10-23 sweep: `work/codex-sweep-2026-10-23/reports/cozyvtt-mcp.md` in the Hermes data directory, with pinned v1.5.0/v1.5.3 source and complete `backend/docs` diffs in its `cozyvtt-mcp-evidence/` sibling directory. Public version identity: [CozyVTT v1.5.3](https://github.com/CheekyChinchilla/CozyVTT/releases/tag/v1.5.3), revision `1dd6bccd536afe1defc48dfc42378653e86d6343`. Selected regressions do not establish full live compatibility.
 
 These are real paths in the current research workspace, **not bundled repository files**. Another checkout may not have them. If needed evidence is unavailable, record `UNCERTAIN` and the missing source; do not invent its contents or access a live instance without authorization.
 

@@ -5,6 +5,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 
 ## [Unreleased]
 
+### Changed
+
+- Reviewed CozyVTT v1.5.0 (`b03e287`) through v1.5.3 (`1dd6bcc`), including both backend REST/WS documentation snapshots and implementation. Updated scope-aware document edit guidance, Keeper-note filtering, newer input limits and conservative dice throttling. Public tool signatures remain unchanged; this is selected offline coverage, not full v1.5.3 or live compatibility certification.
+
 ### Fixed
 
 - Encode resource IDs consistently in character, map, token, creature and dependent session/assignment REST paths. Malformed IDs can no longer normalize to another resource; valid identifiers and tool signatures remain unchanged.
@@ -12,6 +16,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version
 - Preserve login Retry-After across failed context cleanup, including HTTP-date values. A new context cannot bypass a longer server cooldown.
 - Stop password attempts after login HTTP 401 until corrected credentials are loaded by restarting the bridge. This covers startup, keepalive and reconnect recovery and avoids repeatedly triggering CozyVTT v1.5.3's per-account wrong-password limit. Transient failures retain bounded cooldown recovery; business-request 401 retains its one-retry policy.
 - Reject malformed business REST responses instead of reporting HTML, empty HTTP 200 or non-object JSON as a successful document/map write. Preserve status with `INVALID_RESPONSE`, warn that writes are unconfirmed, and prevent subsequent map broadcasts without replaying writes. Raw content, ETag/304, empty HTTP 204 and `/health` reachability behavior remain covered.
+- Handle `campaign.access.revoked` from newer servers with current-generation/scope guards, immediate authentication/role/cache invalidation, preserved event/error diagnostics, and sign-out credential refresh. Keep legacy error handling and pending-write receipts without replay.
+
+### Verified
+
+- 456 offline tests passed on Python 3.12.13, including real FastMCP schema/stdio checks; 41 tools and their parameter schemas/defaults/annotations remain unchanged. New coverage proves the defects against original code and checks selected v1.5.3 responses. No live campaign access, deployment, dependency update or version bump was performed.
 
 ## [0.5.0] — 2026-10-04
 

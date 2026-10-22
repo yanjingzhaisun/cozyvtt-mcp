@@ -15,6 +15,7 @@ LISTEN_EVENTS = [
     "session.ended", "session.resumed", "character.hp.updated",
     "character.updated", "campaign.dm.transferred", "roster.updated", "dice.historyCleared",
     "campaign.role.changed", "map:settings:updated", "token:appeared", "token:disappeared",
+    "campaign.access.revoked",
 ]
 
 
@@ -145,6 +146,23 @@ class WSListener:
                             self.role = data["role"]
                         if self.on_context_invalidated:
                             self.on_context_invalidated()
+                elif event == "campaign.access.revoked":
+                    # CozyVTT v1.5.3 utils.ts:266-288 replaces legacy error events.
+                    # Sign-out also covers sockets that have not joined a campaign.
+                    if (isinstance(data, dict) and "campaignId" in data
+                            and isinstance(data.get("reason"), str)
+                            and data["reason"] in {"removed", "campaign-deleted", "signed-out"}
+                            and isinstance(data.get("message"), str)
+                            and (data["campaignId"] == self.campaign_id
+                                 or (data["campaignId"] is None and data["reason"] == "signed-out"))):
+                        self.authenticated = False
+                        self.role = None
+                        self.last_error = self._auth_error = data["message"]
+                        self._failed = True
+                        self._refresh_needed = data["reason"] == "signed-out"
+                        if self.on_context_invalidated:
+                            self.on_context_invalidated()
+                        self._append("system.error", {"detail": data, "generation": generation})
                 self._state.notify_all()
             sio.on(event, guarded(handler))
 

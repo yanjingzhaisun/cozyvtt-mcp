@@ -23,6 +23,7 @@ PROSE_ALLOWLIST = {
     'initiative_manage','character_update','token_place_creature','map_create',
     'token_delete','events_poll','map_list','initiative_read','character_validate',
     'creature_search','character_hitdice_spend',
+    'document_update',  # Scope-aware edit guidance from the pinned v1.5.3 review.
 }
 
 
@@ -121,7 +122,7 @@ def test_ws_v150_matching_malformed_role_is_buffered_and_notified(role):
 
 
 def test_ws_v150_listener_count_and_deletion_invalidation():
-    assert len(LISTEN_EVENTS)==19 and len(set(LISTEN_EVENTS))==19
+    assert len(LISTEN_EVENTS)==20 and len(set(LISTEN_EVENTS))==20
     ws=make_ws(); ws.authenticated=True; ws.role='DM'; ws.last_error=None
     ws.sio.push('error',{'message':'This campaign was deleted'})
     assert not ws.authenticated and ws.role is None and not ws._refresh_needed

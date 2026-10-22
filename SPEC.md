@@ -18,6 +18,8 @@ A Python FastMCP stdio bridge for CozyVTT, fixed to one campaign, allowing an AI
 
 Do not infer the version from an arbitrary 404, an empty list, or a WS timeout. New API capabilities in `campaign_get.features` default to `unknown`. Hit Dice is false outside DND_5E and remains unknown in DND_5E: passing the system gate does not establish that the server implements the event.
 
+CozyVTT [v1.5.3](https://github.com/CheekyChinchilla/CozyVTT/releases/tag/v1.5.3), revision `1dd6bccd536afe1defc48dfc42378653e86d6343`, was checked against v1.5.0 on 2026-10-23. Both `backend/docs` snapshots were diffed before adaptation. Selected offline regressions cover access revocation, authentication failures, permission metadata, validation errors and authoritative token coordinates; this is not full v1.5.3 certification or a new live baseline. The 41 tool signatures remain unchanged.
+
 ### 0.1 Tool metadata and migration
 
 Every parameter has an Annotated/Pydantic Field description, and every tool has
@@ -74,6 +76,7 @@ Resource IDs in REST paths are encoded as individual URL segments, including IDs
 - `get_raw` returns text or bytes according to Content-Type and preserves ETag. PDFs never pass through JSON or `_raw`. Text without charset uses UTF-8; 304 returns `{not_modified:true}`.
 - Business REST responses must be JSON objects; malformed JSON, HTML, empty HTTP 200 and non-object JSON return `data:{status,upstream:{code:"INVALID_RESPONSE"}}`. A write's outcome remains unconfirmed: inspect state before retrying. Do not dispatch a later WS step or replay the request. Empty HTTP 204 remains valid; GET `/health` retains its reachability-only exception, and raw document reads retain their separate content contract.
 - Credential environment variables remain `COZYVTT_URL / COZYVTT_EMAIL / COZYVTT_PASSWORD / COZYVTT_CAMPAIGN_ID`; no new configuration or MCP registration changes.
+- v1.5.3 remembered sign-ins have an absolute lifetime; `SIGN_IN_EXPIRED` remains a normal business-request 401. `MFA_ENROLMENT_REQUIRED` is a preserved 403, not a reason to retry passwords. MFA login/enrolment is not implemented by this bridge and requires a separately designed authentication workflow.
 
 ## 2. WebSocket and caches
 
@@ -81,6 +84,7 @@ Resource IDs in REST paths are encoded as individual URL segments, including IDs
 - A single background worker handles reconnection; generation isolates callbacks from old connections. Send `initiative.request_state {}` after authentication.
 - In-memory ring buffer capacity: 500. Records are `{seq,ts,event,payload,generation}`. Preserve raw payloads; character.updated does not guarantee a character field.
 - Subscribe to chat.message, dice.rolled, dice.rolled.secret, map.changed, token.moved, initiative.state, session.started/paused/ended/resumed, character.hp.updated, plus **character.updated, campaign.dm.transferred, roster.updated, dice.historyCleared, campaign.role.changed, map:settings:updated, token:appeared, token:disappeared**.
+- Also subscribe to `campaign.access.revoked` (20 broadcasts total). On a valid current-generation event for this campaign, clear authentication/role/campaign caches and expose both the original event and `system.error`. `signed-out` also accepts a null campaignId and requests cooldown-governed authentication refresh; `removed` and `campaign-deleted` do not refresh credentials. Retain legacy error invalidation and the existing reconnect policy; do not replay writes. Source: [v1.5.3 websocket/utils.ts:266](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/websocket/utils.ts#L266).
 - Server error → `system.error`, preserving the original detail. Unauthorized, no longer a member, not a member, and the exact deleted-campaign message cancel authenticated and clear caches; ordinary business errors, such as invalid rolls, do not cancel authentication.
 - `campaign.dm.transferred` clears Ctx role/system caches and updates the listener's known DM/PLAYER role for the current user. A successful REST transfer also clears caches rather than relying on a best-effort broadcast.
 - `Ctx.get_system()` caches lazily; `read_campaign()` updates role and system; token_move refreshes the role before writing. Cache reads do not hold locks during network I/O, avoiding deadlocks with WS callbacks.
@@ -92,7 +96,7 @@ Resource IDs in REST paths are encoded as individual URL segments, including IDs
 - Authentication: 5 failed credential attempts per 15 minutes/IP on the reviewed v1.4.0 source; successful credential requests do not count there. Older accounting is unverified; retain conservative cooldown behavior.
 
 - REST defaults to a global 300/min/IP limit. Handle 429 without spending quota on proactive probes.
-- Dice: 30/min/user. dice_roll queues calls serially with a minimum 2.1-second interval.
+- Dice: the bridge retains its conservative minimum 2.1-second interval from the older 30/min/user ceiling. Reviewed v1.5.3 allows 200/min/user plus a 50/second burst ceiling; the bridge does not increase its send rate ([source](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/websocket/shared.ts#L207)).
 - Document uploads and direct creation share an additional limit, default 30/min/user (configurable upstream via ASSET_UPLOAD_RATE_LIMIT). The instance determines upload size limits, defaulting to 50 MiB; the bridge does not treat this default as an immutable cap.
 - Saved Rolls: 50 per user per campaign. Creation is serialized within this bridge; the server validates expressions and enforces the quota. Cross-client races remain possible; the bridge does not promise a hard database constraint.
 - character_update serializes read–merge–write within this process. When updatedAt is present, the v1.5.0 server guard rejects intervening changes; legacy responses without it remain unguarded. Concurrent clients outside the GET-to-PUT interval may still overwrite data.
@@ -106,7 +110,7 @@ Tool bodies return `{ok:bool,data?:any,error?:string}`. FastMCP handles argument
 | `campaign_get` | REST | GET /api/campaigns/{id} + /health (fallback /api/auth/ping) | No parameters; health/campaign/current_map/me/features/feature_evidence/role/owner |
 | `chat_send` | WS | chat.message | Nonempty content≤2000, type=DM/PLAYER; pending |
 | `chat_read` | REST | GET /api/campaigns/{id}/messages | limit:int=20[1..100], cursor:str/null; messages+pagination unchanged |
-| `events_poll` | Buffer | Subscribed events above | since:int=0≥0, limit:int=100[1..500]; pagination/role/stale state |
+| `events_poll` | Buffer | Subscribed events above | since:int=0≥0, limit:int=100[1..500]; pagination/role/stale state, including access-revocation diagnostics |
 | `dice_roll` | WS | dice.roll | expression, is_secret=false, purpose='', character_name=null → secret/purpose/characterName; pending |
 | `map_list` | REST | GET /api/campaigns/{id}/maps | No parameters; map list |
 | `map_switch` | REST+WS | PUT /api/campaigns/{id}/maps/{mapId}/set-current → map.change | map_id; report persisted and broadcast_pending separately; reject malformed REST response before WS |
@@ -162,6 +166,8 @@ Older instances without nextCursor allow only the latest page. Subsequent cursor
 
 ### 4.3 Documents
 
+- Edit rights remain server-authoritative. v1.5.0 used uploader/admin checks; v1.5.3 follows asset scope: ADMIN for any scope, USER uploader, GLOBAL uploader who is also a global asset manager, and CAMPAIGN current-member uploader or DM. `canEdit` in campaign documents and `canChange` in assets pass through unchanged when supplied; denied edits remain resource 404. Source: [v1.5.3 permissions.ts:687](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/services/permissions.ts#L687).
+
 - scope uses USER/CAMPAIGN/GLOBAL, not personal. USER means personal documents; an admin USER listing automatically adds uploadedBy=current user ID. GLOBAL is readable after login; CAMPAIGN creation requires that campaign's DM role.
 - Upload local PDF/txt/md with type=DOCUMENT; join tags as a comma-separated string. The server validates file signatures, UTF-8/control characters, actual size limits, and scope permissions.
 - Direct creation: name trim1..200, description trim≤1000; content may be empty, UTF-8≤900KiB, with NUL/C0/DEL forbidden except TAB/LF/FF/CR. Content updates have the same limits. JSON bodies also face the server's 1MiB limit.
@@ -169,7 +175,7 @@ Older instances without nextCursor allow only the latest page. Subsequent cursor
 - Discover private documents shared with the campaign via campaign_document_list, then read content via document_read. Do not first check permissions using `/api/assets/{id}` metadata: that endpoint can reject shared USER files.
 - txt/md returns `{mime_type,etag,content}` (upstream commonly serves md as text/plain). PDFs return `{mime_type:'application/pdf',etag,file_path,file_size}`, with raw bytes atomically written to project `downloads/<document_id>.pdf`; other binary content uses `.bin`. Reject filename traversal and a symlinked downloads directory. downloads is excluded from Git.
 - Send etag unchanged as If-None-Match; 304 → `{not_modified:true}`. The caller reuses existing results; the bridge does not automatically download again. Local users manage downloaded content; upstream deletion does not remove local copies.
-- Editing requires uploader/admin and does not support PDFs. share/unshare requires the current campaign's DM role. shared=false means a native document with no link to revoke. Unshare neither deletes the asset nor revokes access granted by GLOBAL, native CAMPAIGN scope, or other shares.
+- Editing follows the scope/version rules above and does not support PDFs. share/unshare requires the current campaign's DM role. shared=false means a native document with no link to revoke. Unshare neither deletes the asset nor revokes access granted by GLOBAL, native CAMPAIGN scope, or other shares.
 - Creation/editing/upload passes through upstream JSON such as `{asset}`; lists pass through assets/pagination or documents. Asset deletion may be allowed for uploader/DM/admin depending on scope, as enforced by the server.
 
 ### 4.4 Saved Rolls, DM transfer, and Hit Dice
@@ -184,11 +190,12 @@ Older instances without nextCursor allow only the latest page. Subsequent cursor
 ### 4.5 Character, map, and session changes
 
 - character_get preserves unknown data fields. character_update allows only name/data/tokenImageUrl at the top level; sheet data must be an object. Every accepted patch GETs under the local lock, recursively merges sheet data when supplied, then PUTs once. Exact nonempty `updatedAt` is forwarded as the optimistic concurrency guard; a 409 is returned with diagnostics and is never retried. If the field is absent, the legacy unguarded path remains. This only guards edits after this tool’s GET, not stale intent from an earlier read. Parsed upstream validation may discard undeclared fixed-system fields even when the bridge preserves them outbound.
-- CoC conditions is an object. spellsAndMythos.cthulhuMythos and skills.cthulhuMythos.currentValue are independent and must not be synchronized implicitly. Pass appearance/notes/spells through unchanged. Keeper notes are visible to campaign members, not private fields.
+- CoC conditions is an object. spellsAndMythos.cthulhuMythos and skills.cthulhuMythos.currentValue are independent and must not be synchronized implicitly. Pass visible appearance/notes/spells through unchanged. v1.5.0 exposed Keeper notes to campaign members; v1.5.3 filters them for non-Keepers and preserves stored notes on their saves. Do not reconstruct omitted private data ([source](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/routes/characters.ts#L634)).
 - Preserve legacy total and new die/maximum/remaining/class fields in DND data.hitDice arrays. Do not rewrite pool structures or use PUT to simulate spend.
 - character_validate always includes `validation_reliable:false` with the reason: v1.5.0 fixes the v1.4 validation.success=false handling defect; the bridge keeps the flag false because an unversioned running server cannot be attested. Preserve upstream fields; only the owner can call it, and validation requires a fixed gameSystem.
 - Character creation accepts name1..200 and optional complete data. GET roster after creation; skip assign if already assigned, otherwise use the original assign path. Failures include created/assigned/character and warn against duplicate creation.
 - token_add width/height are integers1..10; controlled_by → controlledBy. token_move requires a known DM/PLAYER role before writing and rejects SPECTATOR/unknown; the server then checks DM or controlledBy=current user. On both REST and WS token.move, PLAYER must use the current campaign map; DM may use any map of this campaign. REST token updates do not guarantee broadcasts.
+- v1.5.3 requires whole-square token coordinates and clamps accepted positions at the map edge. Preserve the server's returned coordinates and 400 diagnostics; do not round caller input. New map dimensions are limited to 500 squares, map images must be MAP assets, and gridSize outside 10..500 defaults to 50 on creation. Dice labels are limited to characterName 200/purpose 300 characters. Existing tool signatures remain unchanged; upstream enforces these newer limits. Sources: [tokens.ts:80](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/validators/tokens.ts#L80), [mapTokens.ts:42](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/utils/mapTokens.ts#L42), [maps.ts:263](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/routes/maps.ts#L263), [dice.ts](https://github.com/CheekyChinchilla/CozyVTT/blob/1dd6bccd536afe1defc48dfc42378653e86d6343/backend/src/validators/dice.ts).
 - map_switch saves through REST, then sends WS map.change. persisted=true/broadcast_pending=true still does not confirm broadcast success. WS dispatch failure returns ok=false with persisted=true/broadcast_pending=false/confirmed=false; do not roll back or replay REST.
 - initiative_read(refresh=true) sends request_state and waits at most 2 seconds for a new event. A timeout means unknown state, not proof that combat has not started. refresh=false may return cached state marked stale.
 - session_manage end sends saveState/notes; pause/end first resolve activeSession.id. notes is limited to 2000 characters and visible to the whole campaign. Empty end notes do not clear existing content; session_notes_update clears notes when empty after trimming. Lists may include unfinished sessions; recap edits do not broadcast or end the session again.
