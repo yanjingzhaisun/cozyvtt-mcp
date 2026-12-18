@@ -18,8 +18,8 @@ async def check() -> None:
 
     async with Client(server.mcp) as client:
         tools = await client.list_tools()
-    assert len(tools) == 41, f'Expected 41 tools, got {len(tools)}'
-    assert len({tool.name for tool in tools}) == 41, 'Duplicate tool names'
+    assert len(tools) == 44, f'Expected 44 tools, got {len(tools)}'
+    assert len({tool.name for tool in tools}) == 44, 'Duplicate tool names'
     described = total = annotated = sufficient = 0
     failures = []
     print(f'{"Tool":26} {"Params":7} {"Hints":6} {"Doc chars/min":13} Result')

@@ -104,6 +104,9 @@ class CozyClient:
                     content = content.decode(requests_encoding(resp), errors="strict")
                 return {"mime_type": mime, "etag": resp.headers.get("ETag"), "content": content}
 
+            if resp.status_code == 304:
+                return {"not_modified": True}
+
             # /health may be served by the frontend SPA; only that GET treats a
             # non-JSON 200 as reachability. Business routes return JSON objects.
             health_check = method.upper() == "GET" and urlsplit(url).path == "/health"

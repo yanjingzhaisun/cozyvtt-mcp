@@ -3,6 +3,54 @@
 All notable changes to this project are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/); versions follow semver.
 
+## [0.7.0] - 2026-12-19
+
+### Breaking
+
+- `campaign_transfer_dm` now calls canonical `PUT /api/campaigns/{id}/gm` (`routes/campaigns.ts:1391`, CozyVTT `v1.7.0+`) instead of legacy `/dm`.
+- `chat_send` now defaults `type` to `"GM"` (CozyVTT `v1.7.0+`; `"DM"` and `"PLAYER"` remain accepted).
+- `scripts/smoke_v150.py` defaults updated to CozyVTT `v1.8.2` (`eb73dd8af1634365577eb0cff098fa28a2ea32f1`).
+- **Migration**: Operators running CozyVTT `< v1.7.0` (`v1.5.x`) must pin `cozyvtt-mcp v0.6.1`. Clients targeting CozyVTT `v1.7.0+` / `v1.8.2` require no tool-name changes.
+
+### Added
+
+- **3 new tools (41 → 44 tools, 100 → 112 parameters)**:
+  - `character_temp_hp_set(character_id, temporary)` (WS `character.hp.temporary`, preset `play`): sets 1..99999 non-stacking temporary HP; gated to `FIFTH_EDITION`/`FANTASY_D20` (and legacy aliases) plus installed packages; returns a P01 pending receipt.
+  - `game_system_list()` (REST `GET /api/game-systems`, preset `roster`): lists built-in game systems and enabled installed packages (`CozyVTT v1.8.0+`).
+  - `game_system_definition_get(system_id, if_none_match=None)` (REST `GET /api/game-systems/{id}/definition`, preset `roster`): reads an installed package's full JSON definition and checksum with `If-None-Match` ETag / HTTP `304 {not_modified: true}` support (auto-quoting bare checksums; `CozyVTT v1.8.0+`).
+- **4 new WS subscriptions (20 → 24 `LISTEN_EVENTS`)**: `campaign.gm.transferred` (`routes/campaigns.ts:1362`, replacing removed `campaign.dm.transferred` in `v1.8.0`), `campaign.settings.updated` (`routes/campaigns.ts:580`), `gameSystem.changed` (`v1.8.0` package updates/restores/removals), and `map.deleted` (`routes/maps.ts:1315`).
+- `chat_send` gains optional `recipient_id` (`recipientId`, private whispers, `CozyVTT v1.6.0+`) and `client_id` (`clientId`, `^[A-Za-z0-9_-]{1,64}$`, 10-minute deduplication, `CozyVTT v1.5.4+`).
+- `saved_roll_create` and `saved_roll_update` gain optional `character_name` (`characterName`) and `purpose` metadata (trimmed ≤200 chars; empty string clears on update, `null` preserves; `CozyVTT v1.6.0+`).
+- `token_add` and `token_place_creature` gain optional `auto_place=False` (`autoPlace: true`, nearest-free-square placement and duplicate numbering, `CozyVTT v1.8.0+`).
+- `session_manage` adds `action="resume"` (`PUT /api/campaigns/{id}/resume`, `CozyVTT v1.5.4+`).
+- `campaign_get.features` adds `temp_hp`, `whispers`, and `game_systems` capability keys and reports system gates across `FIFTH_EDITION`, `FANTASY_D20`, `HORROR_D100`, installed packages, and legacy aliases.
+
+### Changed
+
+- Primary pinned upstream baseline updated to **CozyVTT `v1.8.2`** (`eb73dd8af1634365577eb0cff098fa28a2ea32f1`, published `2026-12-11`), adapting to upstream `v1.5.4`–`v1.8.2` changes.
+- Updated tool-set presets to 44 tools: `play` (21), `docs` (9), `roster` (9), `macros` (4), `admin` (1), `all` (44).
+- Updated system gating and role recognition for canonical `v1.7.0+` system IDs (`FIFTH_EDITION`, `FANTASY_D20`, `HORROR_D100`), installed game system packages (`^[a-z0-9-]{3,40}$`), and `GM` role while retaining legacy aliases (`DND_5E`, `PATHFINDER_2E`, `CALL_OF_CTHULHU_7E`, `SHADOWRUN_6E`, `DM`).
+- `initiative_manage(action="roll")` now passes for `FIFTH_EDITION` (incl. `initiativeAdvantage`), `FANTASY_D20`, `HORROR_D100` (DEX placement, no dice), installed packages (`table.initiative`), and legacy aliases; legacy `CALL_OF_CTHULHU_7E` and unset flexible campaigns remain gated.
+- `token_move` accepts `GM`/`DM`/`PLAYER`; `campaign.role.changed` accepts `GM`/`DM`/`PLAYER`/`SPECTATOR`.
+- Refreshed tool descriptions and contract guidance for rebuilt `HORROR_D100` open d100 sheets (`v1.7.0`), GM-only notes and package `gmOnly` stripping, Flexible validation (`200`, `v1.5.4+`), `409 GAME_SYSTEM_CHANGED` and `503` unloaded package errors (`v1.8.0`), server-preserved `converted`/`retired` fields, `dice_roll` `d%` and trailing `adv`/`dis` (`v1.8.0+`, retaining 2.1s actual-send throttling), REST-only Personal API Keys (`X-API-Key`, confirming session cookies remain required for Socket.IO), and `character_validate` keeping `validation_reliable: false` (P12).
+- `scripts/smoke_v150.py` accepts `GM`/`DM`/`PLAYER`/`SPECTATOR`, `HORROR_D100`/`CALL_OF_CTHULHU_7E`, and `GET /api/game-systems`.
+- Synchronized package version to `0.7.0` in `pyproject.toml` and `uv.lock` without dependency changes.
+
+### Fixed
+
+- Login HTTP `403` with `error: "Password Sign-In Off"` (OIDC-only instances, `routes/auth.ts:363`) now raises terminal `CredentialsRejected`, stopping retry loops until credentials or server auth settings are updated and the bridge restarts.
+- Login HTTP `503` with `Retry-After` (password hashing concurrency limit, `v1.5.4+`) now extends the monotonic cooldown (≥180s minimum) and preserves the upstream message.
+- `campaign.access.revoked` now handles all 5 upstream revocation reasons (`removed`, `left`, `campaign-deleted`, `signed-out`, `not-member`), covering both refused `authenticate` joins (`v1.7.0` `websocket/events.ts:155-170`, `websocket/utils.ts:254-285`) and active session sweeps (`v1.5.4` `signInSweep.ts`).
+- `CozyClient.request` now returns `{not_modified: true}` on HTTP `304` for non-raw conditional JSON GETs (`game_system_definition_get`).
+
+### Verification
+
+- Offline test suite: **678 passed** on Python 3.12.13 (`pytest -q` in an isolated copy of the working tree with the real-TCP guard active, leaving local `logs/` untouched; 503 v0.6.1 baseline + 175 new CozyVTT v1.5.4–v1.8.2 contract, auth, WS, smoke-pin, and path-guard cases).
+- Docker wheel lock export verified via `.venv/bin/python scripts/docker_requirements.py` (78 hash-locked wheels; no dependency changes).
+- Offline schema coverage verified via `.venv/bin/python scripts/schema_coverage.py`: 44/44 tools, 112/112 parameter descriptions, 44/44 annotations (4/4 hints), 44/44 minimum description lengths, and offline discovery (`server._ctx is None`). Offline stdio tool-budget measurements verified via `scripts/measure_tool_budget.py` across all 6 presets (`play`: 21, `docs`: 9, `roster`: 9, `macros`: 4, `admin`: 1, `all`: 44).
+- Pinned upstream review of CozyVTT `v1.8.2` (`eb73dd8af1634365577eb0cff098fa28a2ea32f1`, published `2026-12-11`): complete `backend/docs` diff (`v1.5.3` → `v1.8.2`: 161→201 REST operations matching Express 201/201, 91→105 WS event entries), `docs/api-changes/1.5.4.md`–`1.8.2.md`, and `backend/src` inspection. Observed upstream doc-vs-code discrepancies at `v1.8.2`: `WEBSOCKET_DOCUMENTATION.md:870` omits installed-package `belowZero: true` HP behavior (`packageSheet.ts:914`, `handlers/characters.ts:84-86,110,238`); generated WS inventory omits `ping` (C→S) and `error` (S→C); `WEBSOCKET_DOCUMENTATION.md:3` header date is stale (`2026-10-31`).
+- **Limits**: No live smoke was run against CozyVTT `v1.8.2`. The 2026-10-04 DM read-only live smoke against `v1.5.0` (`b03e287`) remains the last recorded live run; historical `v1.5.3`/`v1.4.0`/`v1.2.2` records remain unchanged.
+
 ## [0.6.1] — 2026-10-23
 
 ### Fixed
@@ -156,7 +204,10 @@ CozyVTT v1.4.0 support. Dual baseline: v1.2.2 and v1.4.0. Adaptation driven by a
 - Auth discipline: `rememberMe` login, 10-min keepalive, ≥3-min re-login spacing, 429 exponential backoff.
 - WS listener with 500-event ring buffer, single reconnect worker, `events_poll` cursor semantics.
 
+[0.7.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/yanjingzhaisun/cozyvtt-mcp/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/yanjingzhaisun/cozyvtt-mcp/releases/tag/v0.2.1

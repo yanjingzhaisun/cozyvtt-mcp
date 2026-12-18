@@ -21,8 +21,8 @@ ENV = {'COZYVTT_SMOKE': '1', 'COZYVTT_URL': 'http://example.invalid',
 COOKIE = 'PRIVATE-COOKIE-SENTINEL'
 SECRETS = (*[ENV[k] for k in ('COZYVTT_CAMPAIGN_ID', 'COZYVTT_EMAIL', 'COZYVTT_PASSWORD')], COOKIE)
 CP = '/api/campaigns/' + ENV['COZYVTT_CAMPAIGN_ID']
-BASELINE_VERSION = 'v1.5.3'
-BASELINE_REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
+BASELINE_VERSION = 'v1.8.2'
+BASELINE_REVISION = 'eb73dd8af1634365577eb0cff098fa28a2ea32f1'
 # Includes startup/login, every direct snapshot/read site and each registered read.
 FAILURES = ['startup', 'login_body', 'cookie_load', 'cleanup',
             'POST:/api/auth/login:1', 'GET:/api/auth/me:1',
@@ -36,7 +36,8 @@ FAILURES = ['startup', 'login_body', 'cookie_load', 'cleanup',
 
 
 def exercise(tmp_path, scenario='valid', ws=False, *, version=BASELINE_VERSION,
-             revision=BASELINE_REVISION, explicit_version=False):
+             revision=BASELINE_REVISION, explicit_version=False,
+             game_system='HORROR_D100', role='GM'):
     """Use source-shaped synthetic responses; return only captured offline evidence."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     evidence = tmp_path / 'deployment.json'
@@ -48,7 +49,7 @@ def exercise(tmp_path, scenario='valid', ws=False, *, version=BASELINE_VERSION,
     if explicit_version: args += ['--deployed-version', version]
     if ws: args.append('--ws')
     campaign = {'id': ENV['COZYVTT_CAMPAIGN_ID'], 'status': 'PREPARATION',
-                'currentMapId': 'm1', 'gameSystem': 'CALL_OF_CTHULHU_7E', 'userRole': 'DM'}
+                'currentMapId': 'm1', 'gameSystem': game_system, 'userRole': role}
     user = {'id': 'u1', 'email': ENV['COZYVTT_EMAIL']}
     flags = {'id': 'm1', 'fogEnabled': True, 'globalIllumination': False, 'explorationEnabled': True}
     payloads = {'/api/auth/login': {'user': user}, '/api/auth/me': {'user': user},
@@ -111,7 +112,7 @@ def exercise(tmp_path, scenario='valid', ws=False, *, version=BASELINE_VERSION,
             self.handlers['connected']({})
         def emit(self,event,data,*args,**kwargs):
             if event=='authenticate':
-                self.handlers['authenticated']({'campaignId':data['campaignId'],'role':'DM','userId':'u1'})
+                self.handlers['authenticated']({'campaignId':data['campaignId'],'role':role,'userId':'u1'})
             elif event=='initiative.request_state':
                 self.handlers['initiative.state']({'active':False,'round':0,'currentTokenId':None,'combatants':[]})
             else: raise AssertionError('unauthorized offline emit')
@@ -210,6 +211,7 @@ def test_smoke_privacy_info_success_log(tmp_path):
 @pytest.mark.parametrize('version,revision,explicit_version', [
     (BASELINE_VERSION, BASELINE_REVISION, False),
     (BASELINE_VERSION, BASELINE_REVISION, True),
+    ('v1.5.3', '1dd6bccd536afe1defc48dfc42378653e86d6343', True),
     ('v1.5.0', 'b03e287d223f0be2e49c4dd78c1b19691bf076ff', True),
     ('synthetic-future-release', 'a' * 40, True),
 ])
@@ -358,6 +360,33 @@ def test_smoke_only_one_login_attempt_reaches_transport():
     with pytest.raises(RuntimeError,match='only one login'):
         session.post(ENV['COZYVTT_URL']+'/api/auth/login',json={})
     assert len(responses.calls)==1
+    session.close()
+
+
+@pytest.mark.parametrize('game_system,role', [
+    ('HORROR_D100', 'GM'),
+    ('CALL_OF_CTHULHU_7E', 'DM'),
+])
+@pytest.mark.parametrize('ws', [False, True])
+def test_smoke_accepts_v182_horror_d100_gm_and_legacy_coc_dm(tmp_path, game_system, role, ws):
+    result = exercise(tmp_path, ws=ws, game_system=game_system, role=role)
+    assert result['code'] == 0
+    report = result['report']
+    assert report['verdict'] == 'PASS'
+    assert report['campaign_system'] == game_system
+    assert report['role'] == role
+    if ws:
+        assert report['ws_user_role_match'] == {'user': True, 'role': True}
+
+
+@responses.activate
+def test_smoke_guard_allows_game_systems_read():
+    timeline = []
+    session = smoke.GuardedSession(ENV['COZYVTT_URL'], False, timeline, ENV['COZYVTT_CAMPAIGN_ID'])
+    responses.get(ENV['COZYVTT_URL'] + '/api/game-systems', json={'systems': []})
+    resp = session.get(ENV['COZYVTT_URL'] + '/api/game-systems')
+    assert resp.status_code == 200
+    assert timeline == [{'kind': 'HTTP', 'method': 'GET', 'path': '/api/game-systems', 'status': 200}]
     session.close()
 
 

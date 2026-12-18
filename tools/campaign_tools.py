@@ -10,16 +10,31 @@ from tools import E_PENDING, HITDICE_SYSTEMS, require_system, wrap
 from tools.document_tools import segment
 
 
-def macro_fields(name=None, expression=None):
+def macro_fields(name=None, expression=None, character_name=None, purpose=None, *, is_create=False):
     fields = {}
     for key, value, maximum in (("name", name, 60), ("expression", expression, 200)):
         if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{key} must be a string")
             value = value.strip()
             if not 1 <= len(value) <= maximum:
                 raise ValueError(f"{key} must be 1..{maximum} characters after trimming")
             fields[key] = value
+    for wire_key, label, value in (("characterName", "character_name", character_name),
+                                   ("purpose", "purpose", purpose)):
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError(f"{label} must be a string or null")
+            trimmed = value.strip()
+            if len(trimmed) > 200:
+                raise ValueError(f"{label} must be at most 200 characters after trimming")
+            if is_create:
+                if trimmed:
+                    fields[wire_key] = trimmed
+            else:
+                fields[wire_key] = trimmed
     if not fields:
-        raise ValueError("Provide at least one of name/expression")
+        raise ValueError("Provide at least one of name/expression/character_name/purpose")
     return fields
 
 
@@ -56,16 +71,29 @@ def register(mcp, get_ctx):
                 'without rolling.'
             )),
         ],
+        character_name: Annotated[
+            str | None, Field(description=(
+                'Optional default character display label for the roll, trimmed to at most 200 '
+                'characters; null or blank omits it.'
+            )),
+        ] = None,
+        purpose: Annotated[
+            str | None, Field(description=(
+                'Optional default purpose label for the roll, trimmed to at most 200 '
+                'characters; null or blank omits it.'
+            )),
+        ] = None,
     ) -> dict:
         """Save a private dice-expression macro for the current user and campaign.
         Use dice_roll to execute an expression; use saved_roll_update to edit an existing
         macro without creating another. Members manage only their own macros. The server
-        parses expressions and limits each user to 50 per campaign. Creation is serialized
+        parses expressions (including d% and trailing adv/dis), stores optional characterName
+        and purpose metadata, and limits each user to 50 per campaign. Creation is serialized
         only within this process; each accepted call may create another macro. No dice are
         rolled and no campaign-visible message is sent by this tool.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        payload = macro_fields(name, expression)
+        payload = macro_fields(name, expression, character_name, purpose, is_create=True)
         ctx = get_ctx()
         with ctx._saved_roll_lock:
             return ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/macros", payload)
@@ -84,7 +112,7 @@ def register(mcp, get_ctx):
         name: Annotated[
             str | None, Field(description=(
                 'Replacement display label, trimmed to 1..60 characters; null preserves it. At '
-                'least one of name/expression is required.'
+                'least one field is required.'
             )),
         ] = None,
         expression: Annotated[
@@ -93,15 +121,28 @@ def register(mcp, get_ctx):
                 'preserves it. At least one field is required.'
             )),
         ] = None,
+        character_name: Annotated[
+            str | None, Field(description=(
+                'Replacement character label, trimmed to <=200 characters; empty string clears '
+                'it upstream, while null leaves it unchanged.'
+            )),
+        ] = None,
+        purpose: Annotated[
+            str | None, Field(description=(
+                'Replacement purpose label, trimmed to <=200 characters; empty string clears '
+                'it upstream, while null leaves it unchanged.'
+            )),
+        ] = None,
     ) -> dict:
-        """Change the name or expression of your Saved Roll in this campaign.
+        """Change the name, expression, character name, or purpose of your Saved Roll.
         Use saved_roll_list to find its ID; use dice_roll to execute it. Supply at least one
-        field; null leaves that field unchanged. Upstream validates expressions and enforces
-        per-user/per-campaign ownership. Replacing values does not roll dice; repeated writes
-        may change update metadata, so full-operation idempotency is not guaranteed.
+        field; null leaves that field unchanged, while empty string clears character_name or
+        purpose. Upstream validates expressions and enforces per-user/per-campaign ownership.
+        Replacing values does not roll dice; repeated writes may change update metadata, so
+        full-operation idempotency is not guaranteed.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        payload = macro_fields(name, expression)
+        payload = macro_fields(name, expression, character_name, purpose, is_create=False)
         ctx = get_ctx()
         return ctx.client.put(f"/api/campaigns/{ctx.campaign_id}/macros/{segment(macro_id)}", payload)
 
@@ -136,21 +177,23 @@ def register(mcp, get_ctx):
     def campaign_transfer_dm(
         user_id: Annotated[
             str, Field(description=(
-                'Existing campaign member UUID to become DM; the owner passes their own user '
+                'Existing campaign member UUID to become GM; the owner passes their own user '
                 'UUID to reclaim the role.'
             )),
         ],
     ) -> dict:
-        """Transfer the campaign DM role to an existing member, or reclaim it as owner.
-        Use campaign_get to inspect current role/ownership first. Upstream permits DM,
-        owner, or admin; owner reclaim uses the owner's own ID. The old DM becomes PLAYER,
-        ownerId stays unchanged, and local role/system caches are invalidated after success.
-        Do not simulate this with separate role edits. Role changes and broadcasts are not
-        guaranteed idempotent; inspect campaign_get before considering another transfer.
+        """Transfer the campaign GM role to an existing member, or reclaim it as owner.
+        Use campaign_get to inspect current role/ownership first. Calls canonical
+        PUT /api/campaigns/{id}/gm (requires CozyVTT v1.7.0+; users on v1.5.x should pin
+        cozyvtt-mcp v0.6.1). Upstream permits GM, owner, or admin; owner reclaim uses the
+        owner's own ID. The old GM becomes PLAYER, ownerId stays unchanged, and local
+        role/system caches are invalidated after success. Do not simulate this with separate
+        role edits. Role changes and broadcasts are not guaranteed idempotent; inspect
+        campaign_get before considering another transfer.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
-        result = ctx.client.put(f"/api/campaigns/{ctx.campaign_id}/dm", {"userId": user_id})
+        result = ctx.client.put(f"/api/campaigns/{ctx.campaign_id}/gm", {"userId": user_id})
         ctx.invalidate_campaign()  # Refresh even if the best-effort broadcast was missed.
         return result
 
@@ -162,8 +205,8 @@ def register(mcp, get_ctx):
     def character_hitdice_spend(
         character_id: Annotated[
             str, Field(description=(
-                'Campaign-assigned DND_5E sheet ID whose Hit Dice pool is spent; not a map '
-                'token ID.'
+                'Campaign-assigned FIFTH_EDITION (legacy DND_5E) sheet ID whose Hit Dice pool '
+                'is spent; not a map token ID.'
             )),
         ],
         index: Annotated[
@@ -173,12 +216,12 @@ def register(mcp, get_ctx):
             )),
         ],
     ) -> dict:
-        """Spend one remaining use from a DND_5E character's Hit Dice pool through WS.
+        """Spend one remaining use from a FIFTH_EDITION character's Hit Dice pool through WS.
         Use character_get to inspect pools first; dice_roll and token_hp_update perform
         rolling and healing separately, with no shared transaction. Upstream requires the
-        character owner or DM and campaign assignment. index selects an array entry, not a
-        dice count. Repeating spends again. Only the system is gated locally: there is no
-        v1.5.0 permits the owner or DM but never a spectator. There is no reliable capability probe, and older servers may silently ignore this event.
+        character owner or GM (never a spectator) and campaign assignment. index selects an
+        array entry, not a dice count. Repeating spends again. Only FIFTH_EDITION (legacy
+        DND_5E) passes the system gate; there is no reliable capability probe.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
@@ -226,8 +269,8 @@ def register(mcp, get_ctx):
             )),
         ],
     ) -> dict:
-        """Replace a session's shared recap without another lifecycle transition (DM only).
-        Use session_list to find the ID; use session_manage to start/pause/end instead.
+        """Replace a session's shared recap without another lifecycle transition (GM only).
+        Use session_list to find the ID; use session_manage to start/pause/resume/end instead.
         All campaign members can read notes. Empty text after upstream trimming clears
         the recap, unlike empty notes on session_manage end. Does not end the session or
         broadcast a recap event. Repeated writes may alter metadata, so full-operation

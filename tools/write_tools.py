@@ -1,17 +1,23 @@
 """Write tools: chat_send / dice_roll / map_switch / token_add / token_move /
-token_hp_update / initiative_manage / character_update / character_create /
-token_place_creature / session_manage"""
+token_hp_update / character_temp_hp_set / initiative_manage / character_update /
+character_create / token_place_creature / session_manage / map_create /
+map_delete / token_delete / character_delete"""
 from __future__ import annotations
 
+from copy import deepcopy
+import re
 from typing import Annotated
 
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from copy import deepcopy
-
-from tools import INITIATIVE_ROLL_SYSTEMS, PartialFailure, require_system, wrap
+from tools import (
+    E_PENDING, INITIATIVE_ROLL_SYSTEMS, MOVER_ROLES, PartialFailure,
+    TEMP_HP_SYSTEMS, require_system, wrap,
+)
 from tools.document_tools import segment
+
+CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
 def merge_patch(current: dict, patch: dict) -> dict:
@@ -35,35 +41,65 @@ def register(mcp, get_ctx) -> None:
     def chat_send(
         content: Annotated[
             str, Field(description=(
-                'Nonblank message text, at most 2000 characters; whitespace is preserved when '
-                'sent.'
+                'Nonblank message text, at most 2000 characters; whitespace is preserved on '
+                'dispatch and trimmed upstream.'
             )),
         ],
         type: Annotated[
             str, Field(description=(
-                'Message category: DM (default narration) or PLAYER. This does not change the '
-                'authenticated role.'
+                'Message category: GM (default narration), DM (legacy alias for GM), or PLAYER. '
+                'Ignored for whispers (stored as WHISPER); does not change authenticated role.'
             )),
-        ] = "DM",
+        ] = "GM",
+        recipient_id: Annotated[
+            str | None, Field(description=(
+                'Optional campaign member user UUID for a private whisper (wire recipientId, '
+                'CozyVTT v1.6.0+); null posts to the whole campaign. Cannot whisper to yourself.'
+            )),
+        ] = None,
+        client_id: Annotated[
+            str | None, Field(description=(
+                'Optional 1..64 char [A-Za-z0-9_-] deduplication ID (wire clientId, CozyVTT '
+                'v1.5.4+); resending the same ID within 10 minutes deduplicates upstream. Null omits it.'
+            )),
+        ] = None,
     ) -> dict:
-        """Post one campaign chat message as narration or player dialogue.
-        Use chat_read to inspect history; use dice_roll for dice, not chat text pretending
-        to be a roll. Authenticated campaign membership is required; type is a message
-        category, not a role grant. On v1.5.0 the server selects the resulting broadcast category from the authenticated role. Upstream campaign chat cooldown may reject messages.
-        Creates a new message on each accepted send; do not retry blindly.
+        """Post one campaign chat message or private whisper through WS.
+        Use chat_read to inspect history (including your own whispers); use dice_roll for dice,
+        not chat text pretending to be a roll. Authenticated campaign membership is required;
+        type is a message category (GM, legacy DM, or PLAYER), not a role grant. Providing
+        recipient_id sends a WHISPER visible only to sender and recipient (not other GMs).
+        Providing client_id enables 10-minute upstream deduplication on CozyVTT v1.5.4+.
+        Upstream campaign chat cooldown may reject messages. Without client_id, each accepted
+        send creates another message; do not retry blindly.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
-        if type not in {"DM", "PLAYER"}:
-            raise ValueError("type must be DM / PLAYER")
+        if type not in {"GM", "DM", "PLAYER"}:
+            raise ValueError("type must be GM / DM / PLAYER")
         if not content.strip() or len(content) > 2000:
             raise ValueError("content must be a nonempty string of at most 2000 characters")
+        if recipient_id is not None:
+            if not isinstance(recipient_id, str) or not recipient_id.strip():
+                raise ValueError("recipient_id must be a nonblank string or null")
+            recipient_id = recipient_id.strip()
+        if client_id is not None:
+            if not isinstance(client_id, str) or not CLIENT_ID_RE.fullmatch(client_id):
+                raise ValueError("client_id must be 1..64 characters matching [A-Za-z0-9_-]")
         ctx = get_ctx()
         ctx.ensure_ws()
-        return {**ctx.ws.emit("chat.message", {"content": content, "type": type}),
-                "content": content, "type": type}
+        payload = {"content": content, "type": type}
+        extra = {}
+        if recipient_id is not None:
+            payload["recipientId"] = recipient_id
+            extra["recipientId"] = recipient_id
+        if client_id is not None:
+            payload["clientId"] = client_id
+            extra["clientId"] = client_id
+        return {**ctx.ws.emit("chat.message", payload),
+                "content": content, "type": type, **extra}
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=False,
@@ -73,14 +109,14 @@ def register(mcp, get_ctx) -> None:
     def dice_roll(
         expression: Annotated[
             str, Field(description=(
-                'Server-parsed dice expression, e.g. 1d20+5, 2d6, or 4d6kh3; invalid syntax is '
-                'reported asynchronously.'
+                'Server-parsed dice expression, e.g. 1d20+5, d%, d20+5 adv, or 4d6kh3; '
+                'invalid syntax is reported asynchronously.'
             )),
         ],
         is_secret: Annotated[
             bool, Field(description=(
                 'False publishes to the campaign; true requests secret delivery to the roller '
-                'and DMs (wire field secret).'
+                'and GMs (wire field secret).'
             )),
         ] = False,
         purpose: Annotated[
@@ -98,11 +134,11 @@ def register(mcp, get_ctx) -> None:
     ) -> dict:
         """Roll server-authoritative dice and publish the result to the permitted audience.
         Use saved_roll_list for stored expressions; saving a macro does not execute it.
-        Authenticated campaign users may roll. Public rolls broadcast to the campaign;
-        v1.5.0 permits DM and PLAYER rolls, not spectators; secret routing and the shared user budget remain server-authoritative.
-        Each send creates a new roll; never retry on missing results. Calls queue with a
-        2.1-second minimum between actual sends, retaining the older 30/minute policy.
-        Newer servers allow higher rates but cap characterName at 200 and purpose at
+        Authenticated GM and PLAYER accounts may roll (spectators are rejected); secret routing
+        and the shared user budget remain server-authoritative. Supports d% and trailing adv/dis
+        on CozyVTT v1.8.0+. Each send creates a new roll; never retry on missing results. Calls
+        queue with a 2.1-second minimum between actual sends, retaining the conservative 30/min
+        policy. Newer servers allow higher rates but cap characterName at 200 and purpose at
         300 characters; server errors remain visible through events_poll.
         The bridge performs no random generation or rules calculations.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
@@ -133,13 +169,14 @@ def register(mcp, get_ctx) -> None:
             )),
         ],
     ) -> dict:
-        """Set the current campaign map through REST, then notify via WS map.change (DM only).
+        """Set the current campaign map through REST, then notify via WS map.change (GM only).
         Use map_list to choose an existing map; token_move changes a token, not the active map.
         REST persistence and WS dispatch are separate: persisted=true does not prove clients
-        received the change. A WS failure returns ok=false with data.persisted=true; do not
-        replay or roll back the saved change. Broadcast receipt remains sent=true,
-        confirmed=false,status="pending"; inspect events_poll for results/errors, not an ACK.
-        Repeating may repeat notifications even when the current map is already correct. v1.5.0 retains the REST-first current-map rule.
+        received the change. CozyVTT v1.5.4+ also emits map.changed directly from set-current;
+        this bridge retains the separate map.change dispatch receipt. A WS failure returns
+        ok=false with data.persisted=true; do not replay or roll back the saved change.
+        Broadcast receipt remains sent=true,confirmed=false,status="pending"; inspect
+        events_poll for results/errors, not an ACK. Repeating may repeat notifications.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -220,15 +257,22 @@ def register(mcp, get_ctx) -> None:
                 'explicit assignment.'
             )),
         ] = None,
+        auto_place: Annotated[
+            bool, Field(description=(
+                'True sends autoPlace=true (CozyVTT v1.8.0+) so upstream picks the nearest '
+                'free footprint square from (x, y) and numbers duplicate names; false omits it.'
+            )),
+        ] = False,
     ) -> dict:
-        """Create a manually configured token on a campaign map (DM only).
+        """Create a manually configured token on a campaign map (GM only).
         Use token_place_creature for a library template's name/image, token_move for an
         existing token, and character_create when a new sheet is needed. This creates only
         a token; character_id optionally links an existing sheet. Position uses map units;
-        upstream checks map bounds and layer. Width/height are integer sizes in 1..10.
-        Newer servers require whole-square coordinates and clamp the token footprint;
-        use returned coordinates and preserve server refusals instead of rounding input.
-        visible and controlled_by govern display/control subject to server permissions. When controlled_by is omitted, v1.5.0 may autoassign the bound character owner; null means omit the wire field, not send null. Image access and campaign assignment remain upstream checks.
+        upstream checks map bounds, TOKEN asset type (v1.6.0+), and layer. Width/height are
+        integer sizes in 1..10. Newer servers require whole-square coordinates and clamp the
+        token footprint; with auto_place=true (v1.8.0+), upstream chooses the nearest free
+        square and numbers duplicate names under the map lock. Read returned coordinates and
+        name. When controlled_by is omitted, upstream may autoassign the bound character owner.
         REST returns persisted=true,broadcast_confirmed=false; inspect events_poll or the
         VTT for visibility, since persistence does not confirm a broadcast. Every accepted
         call creates another token, so repeated calls are not idempotent.
@@ -236,6 +280,8 @@ def register(mcp, get_ctx) -> None:
         diagnostic data. Argument-schema errors are MCP errors."""
         if any(type(n) is not int or not 1 <= n <= 10 for n in (width, height)):
             raise ValueError("width/height must be integers in 1..10")
+        if type(auto_place) is not bool:
+            raise ValueError("auto_place must be a boolean")
         ctx = get_ctx()
         payload = {
             "name": name, "imageUrl": image_url,
@@ -247,6 +293,8 @@ def register(mcp, get_ctx) -> None:
             payload["characterId"] = character_id
         if controlled_by is not None:
             payload["controlledBy"] = controlled_by
+        if auto_place:
+            payload["autoPlace"] = True
         result = ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens", payload)
         return {**result, "persisted": True, "broadcast_confirmed": False}
 
@@ -259,7 +307,7 @@ def register(mcp, get_ctx) -> None:
         map_id: Annotated[
             str, Field(description=(
                 'Map ID containing the existing token. On both REST and WS token.move, '
-                'PLAYER must use the current campaign map; DM may use any map of this campaign.'
+                'PLAYER must use the current campaign map; GM (legacy DM) may use any map of this campaign.'
             )),
         ],
         token_id: Annotated[
@@ -282,27 +330,27 @@ def register(mcp, get_ctx) -> None:
     ) -> dict:
         """Set an existing token's absolute position through REST.
         Use token_add to create a token or map_switch to change the active map. The bridge
-        rejects SPECTATOR/unknown roles; upstream requires DM or the controlling player.
-        The same coordinates produce the same position, but repeated writes may produce
-        notifications. Returns persisted=true,broadcast_confirmed=false; REST does not
-        itself emit map.changed. On both REST and WS token.move, PLAYER must use the
-        current campaign map; DM may use any map of this campaign. Upstream applies
-        control, plane, and session-state restrictions; returned token fields may be null.
-        Newer servers require whole-square coordinates and may clamp the footprint at
-        map edges. Read the returned position rather than assuming the requested one.
-        Inspect events_poll or the VTT before assuming others
+        rejects SPECTATOR/unknown roles; upstream requires GM (legacy DM) or the controlling
+        player. The same coordinates produce the same position, but repeated writes may produce
+        notifications. Returns persisted=true,broadcast_confirmed=false; CozyVTT v1.5.4+
+        schedules a debounced map.changed for the current map, while older servers do not.
+        On both REST and WS token.move, PLAYER must use the current campaign map; GM (legacy DM)
+        may use any map of this campaign. Upstream applies control, plane, and session-state
+        restrictions; returned token fields may be null. Newer servers require whole-square
+        coordinates and may clamp the footprint at map edges. Read the returned position rather
+        than assuming the requested one. Inspect events_poll or the VTT before assuming others
         saw the move; this result is not a correlated broadcast ACK.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
         role = ctx.get_role()
-        if role not in {"DM", "PLAYER"}:
-            raise ValueError(f"token_move requires DM/PLAYER; current role: {role or 'unknown'}. SPECTATOR cannot move tokens")
+        if role not in MOVER_ROLES:
+            raise ValueError(f"token_move requires GM/DM/PLAYER; current role: {role or 'unknown'}. SPECTATOR cannot move tokens")
         result = ctx.client.put(
             f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens/{segment(token_id)}",
             {"position": {"x": x, "y": y}})
         return {**result, "persisted": True, "broadcast_confirmed": False,
-                "note": "Persisted; broadcast not confirmed. REST updates do not automatically emit map.changed."}
+                "note": "Persisted; broadcast not confirmed. Newer servers schedule a debounced map.changed for the current map, while older servers do not; inspect events_poll or state."}
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=True,
@@ -318,16 +366,17 @@ def register(mcp, get_ctx) -> None:
         ],
         delta: Annotated[
             int, Field(description=(
-                'Signed integer HP adjustment: positive heals, negative damages, zero requests '
-                'no numerical change. Upstream applies system limits.'
+                'Signed integer HP adjustment (-100000..100000 upstream): positive heals, '
+                'negative damages (absorbing temp HP first where supported), zero requests no change.'
             )),
         ],
     ) -> dict:
         """Apply a signed HP delta to a character sheet through WS, not to a token ID.
-        Use character_get to inspect HP or character_update for an absolute sheet patch.
-        Upstream requires character ownership or DM authority and campaign assignment;
-        its system-specific HP rules determine the result. Positive delta heals, negative
-        delta damages. v1.5.0 permits the owner or DM, never a spectator. Repeating applies the delta again and is not idempotent.
+        Use character_get to inspect HP, character_temp_hp_set to grant temporary HP, or
+        character_update for an absolute sheet patch. Upstream requires character ownership or
+        GM authority (never a spectator) and campaign assignment; system rules determine temp-HP
+        absorption and whether HP can drop below zero (HORROR_D100 and belowZero packages allow
+        negative HP). Repeating applies the delta again and is not idempotent.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
@@ -337,6 +386,48 @@ def register(mcp, get_ctx) -> None:
         ctx.ensure_ws()
         return {**ctx.ws.emit("character.hp.update", {"characterId": character_id, "delta": delta}),
                 "characterId": character_id, "delta": delta}
+
+    @mcp.tool(annotations=ToolAnnotations(
+        readOnlyHint=False, destructiveHint=True,
+        idempotentHint=False, openWorldHint=True,
+    ))
+    @wrap
+    def character_temp_hp_set(
+        character_id: Annotated[
+            str, Field(description=(
+                'Campaign-assigned character ID to grant temporary HP; do not pass a map '
+                'token ID.'
+            )),
+        ],
+        temporary: Annotated[
+            int, Field(ge=1, le=99999, description=(
+                'Whole-number temporary hit points (1..99999) replacing any current temporary '
+                'HP; temporary HP does not stack.'
+            )),
+        ],
+    ) -> dict:
+        """Set a character's temporary hit points through WS character.hp.temporary (CozyVTT v1.6.0+).
+        Use token_hp_update for signed damage/healing deltas and character_get to inspect current
+        HP first. Replaces any existing temporary HP with the given 1..99999 whole number rather
+        than adding to it. Upstream requires character ownership or GM authority (never a
+        spectator) and campaign assignment. Gated to FIFTH_EDITION, FANTASY_D20 (and legacy
+        aliases), plus installed packages whose table.hitPoints resource tracks temporary HP;
+        systems without temporary HP (such as HORROR_D100) are rejected.
+        Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
+        Read events_poll for results/system.error and inspect state before further action; never blindly
+        resend.
+        Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
+        diagnostic data. Argument-schema errors are MCP errors."""
+        if not isinstance(character_id, str) or not character_id.strip():
+            raise ValueError("character_id is required")
+        if type(temporary) is not int or not 1 <= temporary <= 99999:
+            raise ValueError("temporary must be an integer in 1..99999")
+        ctx = get_ctx()
+        require_system(ctx, TEMP_HP_SYSTEMS, "Temporary HP (character.hp.temporary)", allow_packages=True)
+        ctx.ensure_ws()
+        receipt = ctx.ws.emit("character.hp.temporary", {"characterId": character_id, "temporary": temporary})
+        return {**receipt, "characterId": character_id, "temporary": temporary,
+                "confirmed": False, "status": "pending", "note": E_PENDING}
 
     @mcp.tool(annotations=ToolAnnotations(
         readOnlyHint=False, destructiveHint=True,
@@ -389,16 +480,17 @@ def register(mcp, get_ctx) -> None:
     ) -> dict:
         """Modify campaign combatants, initiative values, order, or combat lifecycle.
         Use initiative_read for current state and events_poll for results/errors. Structural
-        actions are DM-only; v1.4.0 also permits a controlling player to roll for an already
-        added token before combat, subject to upstream checks. Older permission behavior
-        is unverified. Actions may remove entries, clear state, reroll, or advance turns;
-        the combined tool is not idempotent.
+        actions are GM-only; a controlling player may roll for an already added token before
+        combat, subject to upstream checks. Actions may remove entries, clear token initiative
+        (remove/end on v1.8.0+), reroll, or advance turns; the combined tool is not idempotent.
         add needs token_id/map_id; remove needs token_id; set needs token_id/map_id/value;
         reorder needs ordered_token_ids; start/next/end need only action. roll needs token_id
-        and map_id and is gated to DND_5E/PATHFINDER_2E/SHADOWRUN_6E. The server derives
-        system rolls; expression is a DM fallback, not a guaranteed override. CoC7e uses
-        DEX ordering: use add/start or set. The dice_roll 2.1-second queue does not wrap
-        initiative_manage; do not assume it throttles initiative rolls. On v1.5.0 caller-supplied characterName is ignored for initiative.roll; retain it for legacy behavior.
+        and map_id and passes for FIFTH_EDITION (incl. initiativeAdvantage), FANTASY_D20,
+        HORROR_D100 (places by DEX without dice), installed packages, and legacy aliases;
+        legacy CALL_OF_CTHULHU_7E and unset flexible campaigns stay gated. The server derives
+        system rolls; expression is a GM fallback, not a guaranteed override. The dice_roll
+        2.1-second queue does not wrap initiative_manage. Caller characterName is ignored
+        upstream and retained only for legacy compatibility.
         Returns sent:true,confirmed:false,status:"pending" inside data: dispatch is not a business ACK.
         Read events_poll for results/system.error and inspect state before further action; never blindly
         resend.
@@ -420,7 +512,8 @@ def register(mcp, get_ctx) -> None:
             payload = {"tokenId": token_id}
         elif action == "roll":
             require_system(ctx, INITIATIVE_ROLL_SYSTEMS,
-                           "initiative.roll (CoC7e orders initiative by DEX without rolling)")
+                           "initiative.roll (legacy CALL_OF_CTHULHU_7E and unset flexible campaigns do not pass this gate)",
+                           allow_packages=True)
             if not token_id or not map_id:
                 raise ValueError("roll requires token_id and map_id")
             payload = {"tokenId": token_id, "mapId": map_id}
@@ -448,7 +541,7 @@ def register(mcp, get_ctx) -> None:
     def character_update(
         character_id: Annotated[
             str, Field(description=(
-                'Existing sheet ID to modify; upstream enforces owner or campaign DM access.'
+                'Existing sheet ID to modify; upstream enforces owner or campaign GM access.'
             )),
         ],
         data: Annotated[
@@ -458,17 +551,18 @@ def register(mcp, get_ctx) -> None:
             )),
         ],
     ) -> dict:
-        """Patch an existing sheet while preserving unspecified fields (owner or campaign DM).
-        Use character_get first; use token_hp_update for a signed HP change and character_create
-        for a new sheet. data is a request-field object, e.g. {"data":{"hp":{"current":5}}}.
-        Only name/data/tokenImageUrl are allowed at the top level. Nested data dictionaries
-        merge recursively after a GET; arrays/scalars replace whole values and null is an
-        explicit value, not deletion. The caller calculates rules values using the sheet's
-        own gameSystem. Updates are locked only within this process; concurrent browser
-        saves may be lost outside this tool's GET-to-PUT window. On servers supporting
-        updatedAt guards, changes after this tool's GET produce a visible conflict; this does
-        not protect stale intent from an earlier character_get. Upstream parsed validation may
-        discard undeclared fixed-system fields even though this bridge preserves them outbound.
+        """Patch an existing sheet while preserving unspecified fields (owner or campaign GM).
+        Use character_get first (and game_system_definition_get for installed packages); use
+        token_hp_update for a signed HP change and character_create for a new sheet. data is
+        a request-field object, e.g. {"data":{"hp":{"current":5}}}. Only name/data/tokenImageUrl
+        are allowed at the top level. Nested data dictionaries merge recursively after a GET;
+        arrays/scalars replace whole values and null is an explicit value, not deletion. The
+        caller calculates rules values using the sheet's own gameSystem (HORROR_D100 uses the
+        rebuilt open d100 schema). Updates are locked only within this process; concurrent
+        browser saves may be lost outside this tool's GET-to-PUT window. Forwarded updatedAt
+        guards produce 409 CHARACTER_CHANGED (or GAME_SYSTEM_CHANGED on package updates; 503
+        if an installed package is unloaded); server-managed converted/retired fields are
+        preserved upstream. Upstream parsed validation may discard undeclared fields.
         REST errors retain diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
@@ -592,16 +686,26 @@ def register(mcp, get_ctx) -> None:
                 'Vertical position in map units; upstream requires 0 <= y < map height.'
             )),
         ],
+        auto_place: Annotated[
+            bool, Field(description=(
+                'True sends autoPlace=true (CozyVTT v1.8.0+) so upstream picks the nearest '
+                'free square from (x, y) and numbers duplicate names; false omits it.'
+            )),
+        ] = False,
     ) -> dict:
-        """Create a visible 1x1 token from a library template's name and image (DM only).
+        """Create a visible 1x1 token from a library template's name and image (GM only).
         Use creature_search to obtain a template ID; use token_add for custom size, layer,
         controller, visibility, or a character link. This reads the template and copies
         only name/image into a token: it does not create a sheet or copy creature stats.
-        Fails before creation if no usable image exists. Position must be within the map.
-        Each accepted call creates another token. Returns upstream REST data without a
-        broadcast receipt; the template read is DM-only and upstream validates image access. Use events_poll or the VTT to inspect subsequent visibility.
+        Fails before creation if no usable image exists. Position must be within the map;
+        with auto_place=true (v1.8.0+), upstream picks the nearest free square and numbers
+        duplicate names under the map lock. Each accepted call creates another token. Returns
+        upstream REST data without a broadcast receipt; the template read is GM-only and
+        upstream validates TOKEN image access. Use events_poll or the VTT to inspect visibility.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
+        if type(auto_place) is not bool:
+            raise ValueError("auto_place must be a boolean")
         ctx = get_ctx()
         tpl = ctx.client.get(f"/api/campaigns/{ctx.campaign_id}/creatures/{segment(creature_id)}")
         creature = tpl.get("creature", tpl)
@@ -616,6 +720,8 @@ def register(mcp, get_ctx) -> None:
             "size": {"width": 1, "height": 1},
             "layer": "token", "visible": True,
         }
+        if auto_place:
+            payload["autoPlace"] = True
         return ctx.client.post(f"/api/campaigns/{ctx.campaign_id}/maps/{segment(map_id)}/tokens", payload)
 
     @mcp.tool(annotations=ToolAnnotations(
@@ -626,8 +732,8 @@ def register(mcp, get_ctx) -> None:
     def session_manage(
         action: Annotated[
             str, Field(description=(
-                'Lifecycle transition: start, pause, or end, case-insensitive. Pause/end target '
-                'the currently active session.'
+                'Lifecycle transition: start, pause, resume, or end, case-insensitive. '
+                'pause/end target activeSession.id; resume reopens a paused session.'
             )),
         ],
         notes: Annotated[
@@ -638,25 +744,25 @@ def register(mcp, get_ctx) -> None:
         ] = None,
         save_state: Annotated[
             bool, Field(description=(
-                'True (default) requests saving state on end; false skips that snapshot. Must '
-                'remain true for start/pause.'
+                'True (default) requests saving state on end; false preserves any prior '
+                'snapshot instead of saving a new one. Must remain true for start/pause/resume.'
             )),
         ] = True,
     ) -> dict:
-        """Start, pause, or end a campaign session through REST (DM only).
+        """Start, pause, resume, or end a campaign session through REST (GM only).
         Use session_list to inspect history and session_notes_update to edit or clear a
-        recap without another lifecycle transition. start creates a session; pause/end
-        resolve campaign.activeSession.id and fail if none exists. Lifecycle changes are
-        not guaranteed idempotent: do not repeat start/end to repair notes. notes and
-        save_state apply only to end; other actions reject nondefault values. End notes
-        are campaign-wide, and empty text does not clear an existing recap. save_state
-        requests the upstream end-of-session snapshot; it is not a bridge-side backup.
+        recap without another lifecycle transition. start creates a session (fails while one is
+        active or paused); pause/end resolve campaign.activeSession.id; resume calls
+        PUT /api/campaigns/{id}/resume to reopen a paused session without reverting mid-break
+        edits. Lifecycle changes are not guaranteed idempotent: do not repeat start/end to
+        repair notes. notes and save_state apply only to end; other actions reject nondefault
+        values. End notes are campaign-wide, and empty text does not clear an existing recap.
         Returns upstream REST data; it does not wait for a WS business ACK.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
         action = action.strip().lower()
-        allowed = {"start", "pause", "end"}
+        allowed = {"start", "pause", "resume", "end"}
         if action not in allowed:
             raise ValueError(f"action must be one of {sorted(allowed)}")
         if notes is not None and (not isinstance(notes, str) or len(notes) > 2000):
@@ -666,6 +772,8 @@ def register(mcp, get_ctx) -> None:
         path = f"/api/campaigns/{ctx.campaign_id}"
         if action == "start":
             return ctx.client.post(f"{path}/sessions")
+        if action == "resume":
+            return ctx.client.put(f"{path}/resume")
         campaign = ctx.client.get(path).get("campaign", {})
         active = campaign.get("activeSession")
         if not isinstance(active, dict) or not active.get("id"):
@@ -715,15 +823,17 @@ def register(mcp, get_ctx) -> None:
             )),
         ] = None,
     ) -> dict:
-        """Create a campaign map using existing image assets (DM only).
+        """Create a campaign map using existing image assets (GM only).
         Use map_list to inspect existing maps and map_switch to activate one; creation
-        does not switch the current map. This creates a map with empty tokens and
-        annotations, not an uploaded image. Upstream checks image access and normalizes
-        asset URLs. Newer servers require MAP image assets, cap width/height at 500
-        squares, and default grid sizes outside 10..500 to 50. These limits are
-        server-enforced. Each accepted call creates another map; do not blindly retry an
-        uncertain result. CozyVTT supplies fogEnabled, globalIllumination, and explorationEnabled defaults (false); this tool intentionally has no inputs for them. Returns upstream {map} in data without a broadcast receipt.
-        REST validation and permission errors retain upstream diagnostics.
+        does not switch the current map. This creates a map with empty tokens, not an
+        uploaded image. Upstream checks image access and normalizes asset URLs (including
+        versioned drawn-map URLs on v1.6.0+). Newer servers require MAP image assets, cap
+        width/height at 500 squares, and default grid sizes outside 10..500 to 50. These
+        limits are server-enforced. Each accepted call creates another map; do not blindly
+        retry an uncertain result. CozyVTT supplies fogEnabled, globalIllumination, and
+        explorationEnabled defaults (false); this tool intentionally has no inputs for them.
+        Returns upstream {map} in data without a broadcast receipt. REST validation and
+        permission errors retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         if not name.strip() or not image_url:
@@ -750,13 +860,14 @@ def register(mcp, get_ctx) -> None:
             )),
         ],
     ) -> dict:
-        """Delete a campaign map and its stored tokens and map state (DM only).
+        """Delete a campaign map and its stored tokens and map state (GM only).
         Use map_list to inspect maps first; use map_switch to select another current map
-        before deletion. Upstream rejects deletion of the current map with HTTP 400.
-        Use token_delete to remove only one token instead of the entire map. Deletion
-        is destructive and has no undo tool. Repeating leaves the map absent but may
-        return a not-found error. Returns upstream {message} in data without a broadcast
-        receipt; REST permission and resource errors retain upstream diagnostics.
+        before deletion. Upstream rejects deletion of the current map with HTTP 400 and
+        broadcasts map.deleted to GM sockets on v1.6.0+. Use token_delete to remove only one
+        token instead of the entire map. Deletion is destructive and has no undo tool.
+        Repeating leaves the map absent but may return a not-found error. Returns upstream
+        {message} in data without a broadcast receipt; REST permission and resource errors
+        retain upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -779,14 +890,16 @@ def register(mcp, get_ctx) -> None:
             )),
         ],
     ) -> dict:
-        """Delete one token from a campaign map (DM only).
+        """Delete one token from a campaign map (GM only).
         Use token_move to reposition a token instead. Use token_hp_update for a signed
         sheet HP adjustment through WS: that tool takes a character ID, whereas this
         tool takes a map token ID. Deletion removes the placed token, not its linked
-        character sheet or HP. v1.5.0 also removes its combatants and repairs initiative order; do not send a second initiative write. It is destructive
-        and has no undo tool. Repeating leaves the token absent but may return a not-found
-        error. Returns upstream {message} in data without a broadcast receipt; REST
-        permission and resource errors retain upstream diagnostics.
+        character sheet or HP. Upstream also removes its combatants, repairs initiative
+        order, and schedules a debounced map.changed for the current map (v1.5.4+); do not
+        send a second initiative write. It is destructive and has no undo tool. Repeating
+        leaves the token absent but may return a not-found error. Returns upstream {message}
+        in data without a broadcast receipt; REST permission and resource errors retain
+        upstream diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -808,10 +921,11 @@ def register(mcp, get_ctx) -> None:
         """Delete a character sheet permanently (owner only).
         Use character_get to inspect the sheet first and character_update to edit it;
         use token_delete to remove only a placed map token. This deletes the sheet
-        itself, not just its campaign assignment. DM authority alone does not grant
-        deletion rights. It has no undo tool and does not remove map tokens. Repeating
-        leaves the sheet absent but may return a not-found error. Returns upstream
-        {message} in data; REST permission and resource errors retain diagnostics.
+        itself, not just its campaign assignment, and broadcasts roster.updated upstream
+        (v1.5.4+). GM authority alone does not grant deletion rights. It has no undo tool
+        and does not remove map tokens. Repeating leaves the sheet absent but may return a
+        not-found error. Returns upstream {message} in data; REST permission and resource
+        errors retain diagnostics.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         return get_ctx().client.delete(f"/api/characters/{segment(character_id)}")

@@ -10,6 +10,7 @@ CASES = [
     "character_get", "character_validate", "character_update", "character_create",
     "map_switch", "token_add", "token_move_map", "token_move_token",
     "creature_lookup", "creature_destination", "session_manage",
+    "game_system_definition_get",
 ]
 C = f"/api/campaigns/{CID}"
 
@@ -45,6 +46,8 @@ def operation(case, identifier):
     if case == "creature_destination":
         responses.get(BASE + C + "/creatures/creature-1", json={"creature": {"name": "Creature", "imageUrl": "/image.png"}})
         return "token_place_creature", {"creature_id": "creature-1", "map_id": identifier, "x": 1, "y": 2}, "POST", C + "/maps/{id}/tokens", ["GET"]
+    if case == "game_system_definition_get":
+        return case, {"system_id": identifier}, "GET", "/api/game-systems/{id}/definition", []
     responses.get(BASE + C, json={"campaign": {"id": CID, "activeSession": {"id": identifier}}})
     return "session_manage", {"action": "end"}, "PUT", C + "/sessions/{id}/end", ["GET"]
 

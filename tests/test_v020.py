@@ -267,7 +267,7 @@ def test_macro_invalid_fields_no_request(tool, args):
 @pytest.mark.parametrize("target", ["me-owner", "other-member"])
 def test_transfer_and_owner_reclaim_same_endpoint(target):
     responses.get(C, json={"campaign": {"gameSystem": "DND_5E", "userRole": "DM"}})
-    responses.put(C + "/dm", json={"memberships": [{"userId": target, "role": "DM"}]})
+    responses.put(C + "/gm", json={"memberships": [{"userId": target, "role": "GM"}]})
     responses.get(C, json={"campaign": {"gameSystem": "CALL_OF_CTHULHU_7E", "userRole": "PLAYER"}})
     ctx = http_ctx()
     assert ctx.get_system() == "DND_5E"
@@ -532,7 +532,7 @@ def test_real_fastmcp_v020_schemas_and_offset_rejection():
         register_all(mcp, lambda: ctx)
         async with Client(mcp) as client:
             tools = {t.name: t for t in await client.list_tools()}
-            assert len(tools) == 41 and "saved_roll_get" not in tools
+            assert len(tools) == 44 and "saved_roll_get" not in tools
             chat = tools["chat_read"].input_schema["properties"]
             assert set(chat) == {"limit", "cursor"}
             assert tools["token_add"].input_schema["properties"]["width"]["type"] == "integer"

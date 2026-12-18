@@ -23,7 +23,19 @@ class AuthError(Exception):
 
 
 class CredentialsRejected(AuthError):
-    """Login returned 401; require corrected credentials and a bridge restart."""
+    """Login returned 401 or 403 Password Sign-In Off; require reconfiguration and restart."""
+
+
+def _parse_retry_after(header: str | None) -> float:
+    if not header:
+        return 0.0
+    try:
+        return max(0.0, float(header))
+    except ValueError:
+        try:
+            return max(0.0, parsedate_to_datetime(header).timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
 
 
 class AuthManager:
@@ -76,18 +88,10 @@ class AuthManager:
                 raise AuthError(f"Login request network error: {e}") from e
             if resp.status_code == 429:
                 last_err = AuthError("Login rate limited (429)")
-                retry_after = resp.headers.get("Retry-After")
-                if retry_after:
-                    try:
-                        delay = max(0.0, float(retry_after))
-                    except ValueError:
-                        try:
-                            delay = max(0.0, parsedate_to_datetime(retry_after).timestamp() - time.time())
-                        except (TypeError, ValueError, OverflowError):
-                            delay = 0.0
-                    if delay > 0:
-                        self._next_login_ts = max(self._next_login_ts, self._clock() + delay)
-                        break  # Do not block the tool thread for a long server cooldown
+                delay = _parse_retry_after(resp.headers.get("Retry-After"))
+                if delay > 0:
+                    self._next_login_ts = max(self._next_login_ts, self._clock() + delay)
+                    break  # Do not block the tool thread for a long server cooldown
                 if attempt < len(self.backoff):
                     delay = self.backoff[attempt]
                     log.warning("Login 429; backing off %.1fs (retry %d)", delay, attempt + 1)
@@ -95,14 +99,22 @@ class AuthManager:
                     continue
                 break
             if resp.status_code >= 400:
+                error_data = None
                 try:
                     error_data = resp.json()
                     msg = error_data.get("message", resp.text[:200]) if isinstance(error_data, dict) else resp.text[:200]
                 except ValueError:
                     msg = resp.text[:200]
+                if resp.status_code == 503:
+                    delay = _parse_retry_after(resp.headers.get("Retry-After"))
+                    if delay > 0:
+                        self._next_login_ts = max(self._next_login_ts, self._clock() + delay)
                 message = f"Login failed HTTP {resp.status_code}: {msg}"
                 if resp.status_code == 401:
                     self._credential_error = message + "; update configured credentials and restart the bridge before retrying"
+                    raise CredentialsRejected(self._credential_error)
+                if resp.status_code == 403 and isinstance(error_data, dict) and error_data.get("error") == "Password Sign-In Off":
+                    self._credential_error = message + "; enable password sign-in on CozyVTT or update configuration and restart the bridge before retrying"
                     raise CredentialsRejected(self._credential_error)
                 raise AuthError(message)
             try:

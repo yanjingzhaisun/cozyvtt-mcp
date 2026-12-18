@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Guarded, read-only smoke check for a pinned CozyVTT deployment.
 
-Defaults to v1.5.3; the historical script name remains supported.
+Defaults to v1.8.2; the historical script name remains supported.
 Importing this module is inert.
 """
 from __future__ import annotations
@@ -22,9 +22,11 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-VERSION = 'v1.5.3'
-REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
-READ_PATHS = ('/api/auth/me', '/api/campaigns/', '/api/campaigns/{id}/messages',
+VERSION = 'v1.8.2'
+REVISION = 'eb73dd8af1634365577eb0cff098fa28a2ea32f1'
+VALID_ROLES = ('GM', 'DM', 'PLAYER', 'SPECTATOR')
+VALID_SYSTEMS = ('HORROR_D100', 'CALL_OF_CTHULHU_7E')
+READ_PATHS = ('/api/auth/me', '/api/game-systems', '/api/campaigns/', '/api/campaigns/{id}/messages',
               '/api/campaigns/{id}/maps', '/api/campaigns/{id}/characters',
               '/api/campaigns/{id}/creatures', '/api/assets',
               '/api/campaigns/{id}/documents', '/api/campaigns/{id}/macros',
@@ -74,7 +76,7 @@ class GuardedSession:
                prefix+'/documents',prefix+'/macros',prefix+'/sessions'}
         map_detail=path.startswith(prefix+'/maps/') and path.count('/')==5
         allowed=(method.upper()=='GET' and (path in exact or map_detail or
-                 path in ('/api/auth/me','/health','/api/assets')))
+                 path in ('/api/auth/me','/api/game-systems','/health','/api/assets')))
         if method.upper()=='POST' and path=='/api/auth/login' and self.allow_login:
             if self.login_attempted: raise RuntimeError('smoke allows only one login request')
             self.login_attempted=True
@@ -215,7 +217,7 @@ def native_shape(name, data):
             if camp['currentMapId'] is not None and not isinstance(data['current_map'],dict):
                 return False
             return (all(isinstance(data[k],dict) for k in ('me','health','features','feature_evidence','owner'))
-                    and data['role'] in ('DM','PLAYER','SPECTATOR'))
+                    and data['role'] in VALID_ROLES)
         if name=='character_list':
             roster_characters(data)
         else:
@@ -443,8 +445,8 @@ def run(args,resources):
     system=campaign.get('gameSystem'); role=ctx.get_role()
     identity_parts={'campaign_id_matches_config':campaign.get('id')==cid,
                     'status_present':bool(campaign.get('status')),
-                    'system_matches':system=='CALL_OF_CTHULHU_7E',
-                    'role_valid':role in ('DM','PLAYER','SPECTATOR')}
+                    'system_matches':system in VALID_SYSTEMS,
+                    'role_valid':role in VALID_ROLES}
     identity_ok=all(identity_parts.values())
     print('campaign_fields: '+','.join(sorted(k for k in ('status','gameSystem','currentMapId','ownerId','userRole','memberships') if k in campaign)))
     print('campaign_status: '+str(campaign.get('status','<absent>')))
@@ -509,7 +511,7 @@ def run(args,resources):
     report={'cozyvtt_version':args.deployed_version,'source_revision':args.deployed_revision,'checks':checks,
             'verdict':'PASS' if all(ok for _,ok in checks) else 'FAIL',
             'authentication':'login' if args.allow_login else 'cookie','permission_class':'read-only','ws':args.ws,
-            'before_after_unchanged':unchanged,'campaign_system':system if system=='CALL_OF_CTHULHU_7E' else None,'campaign_status_present':bool(campaign.get('status')),'role':role if role in ('DM','PLAYER','SPECTATOR') else None,
+            'before_after_unchanged':unchanged,'campaign_system':system if system in VALID_SYSTEMS else None,'campaign_status_present':bool(campaign.get('status')),'role':role if role in VALID_ROLES else None,
             'campaign_identity_checks':identity_parts,
             'ws_user_role_match':{'user':user_match,'role':ws.role==role} if args.ws else None,
             'before_after_equal':comparisons,

@@ -12,8 +12,9 @@ import pytest
 from scripts import smoke_v150 as smoke
 
 
-VERSION = 'v1.5.3'
-REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
+VERSION = 'v1.8.2'
+REVISION = 'eb73dd8af1634365577eb0cff098fa28a2ea32f1'
+V153_REVISION = '1dd6bccd536afe1defc48dfc42378653e86d6343'
 LEGACY_REVISION = 'b03e287d223f0be2e49c4dd78c1b19691bf076ff'
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -96,6 +97,7 @@ def test_smoke_v153_dry_run_accepts_default_and_explicit_pins(tmp_path, no_smoke
 
 
 @pytest.mark.parametrize('version,revision', [
+    ('v1.5.3', V153_REVISION),
     ('v1.5.0', LEGACY_REVISION),
     ('synthetic-future-release', 'a' * 40),
 ])

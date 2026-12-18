@@ -16,15 +16,9 @@ from test_contracts import http_ctx
 from tools import Ctx, _SYSTEM_UNSET
 from ws_listener import LISTEN_EVENTS
 
-BASELINE = '57617111379c94cf96d64a217ec8914ccf8002ec42a737f76e3320b0c59ea352'
-FIXTURE = Path(__file__).parent / 'fixtures/v040_tool_contract.json'
-PROSE_ALLOWLIST = {
-    'chat_send','dice_roll','map_switch','token_add','token_move','token_hp_update',
-    'initiative_manage','character_update','token_place_creature','map_create',
-    'token_delete','events_poll','map_list','initiative_read','character_validate',
-    'creature_search','character_hitdice_spend',
-    'document_update',  # Scope-aware edit guidance from the pinned v1.5.3 review.
-}
+BASELINE = '93bc3687d37843b8132229d822cddd3eabb83e44bfa586b41dcd289012bec29e'
+FIXTURE = Path(__file__).parent / 'fixtures/v070_tool_contract.json'
+PROSE_ALLOWLIST = set()
 
 
 @pytest.mark.parametrize('patch', [
@@ -122,7 +116,7 @@ def test_ws_v150_matching_malformed_role_is_buffered_and_notified(role):
 
 
 def test_ws_v150_listener_count_and_deletion_invalidation():
-    assert len(LISTEN_EVENTS)==20 and len(set(LISTEN_EVENTS))==20
+    assert len(LISTEN_EVENTS)==24 and len(set(LISTEN_EVENTS))==24
     ws=make_ws(); ws.authenticated=True; ws.role='DM'; ws.last_error=None
     ws.sio.push('error',{'message':'This campaign was deleted'})
     assert not ws.authenticated and ws.role is None and not ws._refresh_needed
@@ -445,7 +439,6 @@ def test_rest_v150_conflict_code_preserved_without_retry():
 def compare_public_contract(before, after, path):
     """Compare all structure; permit prose only at explicitly authorized leaf paths."""
     allowed = {(name, 'description') for name in PROSE_ALLOWLIST}
-    allowed.add(('token_move', 'inputSchema', 'properties', 'map_id', 'description'))
     assert type(before) is type(after), path
     if isinstance(before, dict):
         assert before.keys() == after.keys(), path
@@ -469,7 +462,7 @@ def test_public_contract():
     tools=asyncio.run(discover())
     now=[{k:t.model_dump(by_alias=True).get(k) for k in ('name','description','inputSchema','outputSchema','annotations')} for t in sorted(tools,key=lambda x:x.name)]
     old=json.loads(FIXTURE.read_text())
-    assert len(now)==41 and sum(len(t['inputSchema'].get('properties',{})) for t in now)==100
+    assert len(now)==44 and sum(len(t['inputSchema'].get('properties',{})) for t in now)==112
     def clean(x):
         if isinstance(x,dict): return {k:clean(v) for k,v in x.items() if k!='description'}
         if isinstance(x,list): return [clean(v) for v in x]
@@ -496,7 +489,7 @@ def test_public_contract():
                 assert {tool.name for tool in await client.list_tools()} == names
     asyncio.run(presets())
     assert server._ctx is None
-    print('path_aware_tools=41 parameters=100 presets=6 ctx=None PASS')
+    print('path_aware_tools=44 parameters=112 presets=6 ctx=None PASS')
 
 
 @pytest.mark.parametrize('name', ['document_create','document_upload'])
@@ -528,12 +521,12 @@ def test_token_move_role_qualified_public_prose():
     tool=asyncio.run(discover()).model_dump(by_alias=True)
     param=tool['inputSchema']['properties']['map_id']['description']
     shared = ('On both REST and WS token.move, PLAYER must use the current campaign map; '
-              'DM may use any map of this campaign.')
+              'GM (legacy DM) may use any map of this campaign.')
     prose = ' '.join(tool['description'].split())
     assert 'PLAYER must use the current campaign map' in param
-    assert 'DM may use any map of this campaign' in param
+    assert 'GM (legacy DM) may use any map of this campaign' in param
     assert 'PLAYER must use the current campaign map' in prose
-    assert 'DM may use any map of this campaign' in prose
+    assert 'GM (legacy DM) may use any map of this campaign' in prose
     assert shared in param
     assert shared in prose
     assert shared in (Path(__file__).resolve().parents[1] / 'SPEC.md').read_text()

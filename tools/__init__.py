@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 
@@ -14,15 +15,39 @@ log = logging.getLogger("cozyvtt.tools")
 
 DICE_MIN_INTERVAL = 2.1  # Retain the older 30/min budget even when newer servers permit more.
 
-# Upstream GameSystem enum (backend/prisma/schema.prisma)
+# Canonical CozyVTT v1.7.0+ built-in system IDs (backend/src/utils/rules/systemRules.ts)
+# alongside legacy pre-1.7.0 enum values (backend/src/legacy/gameSystemAliases.ts).
+SYSTEM_FIFTH_EDITION = "FIFTH_EDITION"
+SYSTEM_FANTASY_D20 = "FANTASY_D20"
+SYSTEM_HORROR_D100 = "HORROR_D100"
 SYSTEM_DND5E = "DND_5E"
 SYSTEM_PF2E = "PATHFINDER_2E"
 SYSTEM_SR6 = "SHADOWRUN_6E"
 SYSTEM_COC7E = "CALL_OF_CTHULHU_7E"
-KNOWN_SYSTEMS = (SYSTEM_DND5E, SYSTEM_PF2E, SYSTEM_SR6, SYSTEM_COC7E)
-# Systems where initiative.roll actually rolls dice (CoC7e sorts by DEX instead)
-INITIATIVE_ROLL_SYSTEMS = (SYSTEM_DND5E, SYSTEM_PF2E, SYSTEM_SR6)
-HITDICE_SYSTEMS = (SYSTEM_DND5E,)
+LEGACY_SYSTEM_ALIASES = {
+    SYSTEM_DND5E: SYSTEM_FIFTH_EDITION,
+    SYSTEM_PF2E: SYSTEM_FANTASY_D20,
+    SYSTEM_COC7E: SYSTEM_HORROR_D100,
+}
+KNOWN_SYSTEMS = (
+    SYSTEM_FIFTH_EDITION, SYSTEM_FANTASY_D20, SYSTEM_HORROR_D100,
+    SYSTEM_DND5E, SYSTEM_PF2E, SYSTEM_SR6, SYSTEM_COC7E,
+)
+PACKAGE_SYSTEM_RE = re.compile(r"^[a-z0-9-]{3,40}$")
+FIFTH_EDITION_SYSTEMS = (SYSTEM_FIFTH_EDITION, SYSTEM_DND5E)
+# v1.7.0+ initiative.roll handles FIFTH_EDITION, FANTASY_D20, HORROR_D100 (DEX placement),
+# and installed packages; legacy CALL_OF_CTHULHU_7E and unset flexible campaigns stay gated.
+INITIATIVE_ROLL_SYSTEMS = (
+    SYSTEM_FIFTH_EDITION, SYSTEM_FANTASY_D20, SYSTEM_HORROR_D100,
+    SYSTEM_DND5E, SYSTEM_PF2E, SYSTEM_SR6,
+)
+HITDICE_SYSTEMS = FIFTH_EDITION_SYSTEMS
+TEMP_HP_SYSTEMS = (
+    SYSTEM_FIFTH_EDITION, SYSTEM_FANTASY_D20,
+    SYSTEM_DND5E, SYSTEM_PF2E,
+)
+GM_ROLES = frozenset({"GM", "DM"})
+MOVER_ROLES = frozenset({"GM", "DM", "PLAYER"})
 E_OLD = "This CozyVTT instance does not provide this feature; upgrade to a supported version and retry."
 E_RESOURCE = "Resource not found or inaccessible to the current account (HTTP 404): "
 E_PENDING = "Operation sent; the result is not yet confirmed. Read events or state before taking further action; do not repeat the operation."
@@ -31,13 +56,31 @@ E_CURSOR = "This instance does not support reliable cursor pagination for histor
 _SYSTEM_UNSET = object()  # get_system cache sentinel (None is valid for flexible campaigns)
 
 
-def require_system(ctx, allowed: tuple, feature: str) -> None:
+def is_package_system(system) -> bool:
+    """Return True when system matches a CozyVTT v1.8.0+ installed game system package ID."""
+    return isinstance(system, str) and bool(PACKAGE_SYSTEM_RE.fullmatch(system))
+
+
+def is_fifth_edition(system) -> bool:
+    return system in FIFTH_EDITION_SYSTEMS
+
+
+def supports_initiative_roll(system) -> bool:
+    return system in INITIATIVE_ROLL_SYSTEMS or is_package_system(system)
+
+
+def supports_temp_hp(system) -> bool:
+    return system in TEMP_HP_SYSTEMS or is_package_system(system)
+
+
+def require_system(ctx, allowed: tuple, feature: str, *, allow_packages: bool = False) -> None:
     """Raise ValueError if the campaign gameSystem is not allowed (wrap returns {ok:False}).
     Campaigns with no gameSystem (flexible) also fail this gate: the feature requires system semantics."""
     system = ctx.get_system()
-    if system not in allowed:
+    if system not in allowed and not (allow_packages and is_package_system(system)):
+        scope = "/".join(allowed) + (" or installed game system packages" if allow_packages else "")
         raise ValueError(
-            f"{feature} is available only for {'/'.join(allowed)} campaigns; "
+            f"{feature} is available only for {scope} campaigns; "
             f"current campaign system: {system or 'unset (flexible)'}")
 
 

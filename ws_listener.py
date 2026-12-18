@@ -11,12 +11,17 @@ log = logging.getLogger("cozyvtt.ws")
 
 LISTEN_EVENTS = [
     "chat.message", "dice.rolled", "dice.rolled.secret", "map.changed",
-    "token.moved", "initiative.state", "session.started", "session.paused",
-    "session.ended", "session.resumed", "character.hp.updated",
-    "character.updated", "campaign.dm.transferred", "roster.updated", "dice.historyCleared",
-    "campaign.role.changed", "map:settings:updated", "token:appeared", "token:disappeared",
+    "map.deleted", "token.moved", "initiative.state", "session.started",
+    "session.paused", "session.ended", "session.resumed", "character.hp.updated",
+    "character.updated", "campaign.gm.transferred", "campaign.dm.transferred",
+    "roster.updated", "dice.historyCleared", "campaign.role.changed",
+    "campaign.settings.updated", "gameSystem.changed",
+    "map:settings:updated", "token:appeared", "token:disappeared",
     "campaign.access.revoked",
 ]
+
+VALID_ROLES = frozenset({"GM", "DM", "PLAYER", "SPECTATOR"})
+REVOCATION_REASONS = frozenset({"removed", "left", "campaign-deleted", "signed-out", "not-member"})
 
 
 class WSListener:
@@ -129,29 +134,45 @@ class WSListener:
         for event in LISTEN_EVENTS:
             def handler(data=None, event=event):
                 self._append(event, data)
-                if event == "campaign.dm.transferred":
-                    if isinstance(data, dict) and self.user_id:
-                        if data.get("newDmId") == self.user_id:
-                            self.role = "DM"
-                        elif data.get("previousDmId") == self.user_id:
-                            self.role = "PLAYER"
-                    if self.on_context_invalidated:
-                        self.on_context_invalidated()
+                if event == "campaign.gm.transferred":
+                    # CozyVTT v1.7.0+ routes/campaigns.ts:1357-1362 (sole event from v1.8.0).
+                    if isinstance(data, dict) and data.get("campaignId") in (None, self.campaign_id):
+                        if self.user_id:
+                            if data.get("newGmId") == self.user_id:
+                                self.role = "GM"
+                            elif data.get("previousGmId") == self.user_id:
+                                self.role = "PLAYER"
+                        if self.on_context_invalidated:
+                            self.on_context_invalidated()
+                elif event == "campaign.dm.transferred":
+                    if isinstance(data, dict) and data.get("campaignId") in (None, self.campaign_id):
+                        if self.user_id:
+                            if data.get("newDmId") == self.user_id:
+                                self.role = "DM"
+                            elif data.get("previousDmId") == self.user_id:
+                                self.role = "PLAYER"
+                        if self.on_context_invalidated:
+                            self.on_context_invalidated()
                 elif event == "campaign.role.changed":
                     if (isinstance(data, dict) and data.get("campaignId") == self.campaign_id
                             and isinstance(data.get("userId"), str) and data.get("userId")
                             and isinstance(data.get("role"), str)
-                            and data.get("role") in {"DM", "PLAYER", "SPECTATOR"}):
+                            and data.get("role") in VALID_ROLES):
                         if self.authenticated and data["userId"] == self.user_id:
                             self.role = data["role"]
                         if self.on_context_invalidated:
                             self.on_context_invalidated()
+                elif event in {"campaign.settings.updated", "gameSystem.changed"}:
+                    if isinstance(data, dict) and data.get("campaignId") == self.campaign_id:
+                        if self.on_context_invalidated:
+                            self.on_context_invalidated()
                 elif event == "campaign.access.revoked":
-                    # CozyVTT v1.5.3 utils.ts:266-288 replaces legacy error events.
+                    # CozyVTT v1.8.2 utils.ts:254-285 and events.ts:155-170 emit typed
+                    # revocations both for live sessions and refused authenticate joins.
                     # Sign-out also covers sockets that have not joined a campaign.
                     if (isinstance(data, dict) and "campaignId" in data
                             and isinstance(data.get("reason"), str)
-                            and data["reason"] in {"removed", "campaign-deleted", "signed-out"}
+                            and data["reason"] in REVOCATION_REASONS
                             and isinstance(data.get("message"), str)
                             and (data["campaignId"] == self.campaign_id
                                  or (data["campaignId"] is None and data["reason"] == "signed-out"))):

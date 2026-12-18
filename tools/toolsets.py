@@ -5,7 +5,8 @@ PRESETS = {
     "play": frozenset({
         "campaign_get", "chat_read", "chat_send", "dice_roll", "events_poll",
         "map_list", "map_switch", "map_create", "map_delete", "token_add",
-        "token_move", "token_hp_update", "token_place_creature", "token_delete",
+        "token_move", "token_hp_update", "character_temp_hp_set",
+        "token_place_creature", "token_delete",
         "initiative_read", "initiative_manage", "session_list", "session_manage",
         "session_notes_update", "creature_search",
     }),
@@ -17,6 +18,7 @@ PRESETS = {
     "roster": frozenset({
         "character_list", "character_get", "character_create", "character_update",
         "character_validate", "character_hitdice_spend", "character_delete",
+        "game_system_list", "game_system_definition_get",
     }),
     "macros": frozenset({
         "saved_roll_list", "saved_roll_create", "saved_roll_update", "saved_roll_delete",

@@ -1,7 +1,7 @@
 [project]
 name = "cozyvtt-mcp"
-version = "0.6.1"
-description = "MCP bridge for CozyVTT: let an AI agent drive a campaign as DM/KP"
+version = "0.7.0"
+description = "MCP bridge for CozyVTT: let an AI agent drive a campaign as GM/DM/KP"
 requires-python = ">=3.11"
 dependencies = [
     "fastmcp>=2.0",

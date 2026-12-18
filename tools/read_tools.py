@@ -1,5 +1,6 @@
 """Read tools: campaign_get / chat_read / events_poll / map_list /
-initiative_read / character_list / character_get / character_validate / creature_search"""
+initiative_read / character_list / character_get / character_validate /
+creature_search / game_system_list / game_system_definition_get"""
 from __future__ import annotations
 
 from typing import Annotated
@@ -7,7 +8,10 @@ from typing import Annotated
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from tools import (E_CURSOR, INITIATIVE_ROLL_SYSTEMS, SYSTEM_DND5E, require_system, wrap)
+from tools import (
+    E_CURSOR, FIFTH_EDITION_SYSTEMS, is_fifth_edition, require_system,
+    supports_initiative_roll, supports_temp_hp, wrap,
+)
 from tools.document_tools import segment
 
 
@@ -48,21 +52,27 @@ def register(mcp, get_ctx) -> None:
         system = camp.get("gameSystem")
         # Report features allowed by the campaign system; see tool docstrings for individual gates
         features = {
-            "srd_creature_library": system == SYSTEM_DND5E,  # Open5e provides 5e content only
+            "srd_creature_library": is_fifth_edition(system),  # Open5e provides 5e content only
             "homebrew_creature_library": True,
-            "initiative_roll": system in INITIATIVE_ROLL_SYSTEMS,  # CoC7e sorts by DEX without rolling
+            "initiative_roll": supports_initiative_roll(system),
             "documents": "unknown",
             "saved_rolls": "unknown",
             "dm_transfer": "unknown",
-            "hitdice_spend": "unknown" if system == SYSTEM_DND5E else False,
+            "hitdice_spend": "unknown" if is_fifth_edition(system) else False,
+            "temp_hp": "unknown" if supports_temp_hp(system) else False,
+            "whispers": "unknown",
+            "game_systems": "unknown",
         }
         return {
             "health": health,
             "campaign": {k: camp.get(k) for k in
                          ("id", "name", "status", "gameSystem", "currentMapId", "description", "ownerId")},
             "features": features,
-            "feature_evidence": {"new_api": "New endpoints have not been probed; unknown does not mean supported",
-                                 "hitdice_spend": "Only DND_5E passes the system gate; WS has no reliable capability probe"},
+            "feature_evidence": {
+                "new_api": "New endpoints have not been probed; unknown does not mean supported",
+                "hitdice_spend": "Only FIFTH_EDITION (legacy DND_5E) passes the system gate; WS has no reliable capability probe",
+                "temp_hp": "FIFTH_EDITION/FANTASY_D20 (legacy DND_5E/PATHFINDER_2E) and installed packages pass the gate; package support depends on table.hitPoints",
+            },
             "role": ctx.role_from_campaign(camp),
             "owner": {"id": camp.get("ownerId"),
                       "is_me": camp["ownerId"] == (ctx.auth.user or {}).get("id") if camp.get("ownerId") else None},
@@ -139,7 +149,9 @@ def register(mcp, get_ctx) -> None:
         the 500-event buffer, cursor_reset after process restart, and has_more for pagination.
         Inspect system.error and relevant state to assess pending writes; broadcasts are not
         correlated ACKs. Buffered events remain available on connection failure, marked stale;
-        this is not durable dice history. v1.5.0 role/map/token notifications are also forwarded; drag frames remain observations, not proof of persisted state. Repeated reads can include newly arriving events.
+        this is not durable dice history. Forwards GM transfers (campaign.gm.transferred), role,
+        settings, game-system, map, token, and access-revocation notifications; drag frames remain
+        observations, not proof of persisted state. Repeated reads can include newly arriving events.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -164,7 +176,8 @@ def register(mcp, get_ctx) -> None:
     def map_list() -> dict:
         """List maps accessible in the configured campaign to choose a map ID and inspect dimensions.
         Use map_switch to activate one; listing does not switch maps or place tokens.
-        Read-only for campaign members; non-DMs may see only the current map. v1.5.0 map setting flags pass through unchanged. Repeated calls leave game state unchanged.
+        Read-only for campaign members; non-GMs may see only the current map. Map lighting, fog,
+        and exploration flags pass through unchanged. Repeated calls leave game state unchanged.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -232,9 +245,11 @@ def register(mcp, get_ctx) -> None:
     ) -> dict:
         """Read a full character sheet by ID, preserving unknown fields.
         Use character_list to discover roster IDs and character_update to patch a sheet.
-        Upstream allows the owner or campaign members to read; keeper data.notes are not
-        private DM fields. Interpret data using the character's own gameSystem, preserving
-        CoC fields and DND hitDice structures. Repeated reads do not alter the sheet.
+        Upstream allows the owner or campaign members to read; GM-only notes (such as
+        HORROR_D100 data.notes and installed-package gmOnly parts) are filtered out for
+        non-GMs on current servers. Interpret data using the character's own gameSystem
+        (use game_system_definition_get for installed packages). Repeated reads do not alter
+        the sheet.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -248,16 +263,17 @@ def register(mcp, get_ctx) -> None:
     def character_validate(
         character_id: Annotated[
             str, Field(description=(
-                'Existing character ID owned by the authenticated user; fixed-system validation '
-                'is required upstream.'
+                'Existing character ID readable by the authenticated user; validates fixed, '
+                'flexible, or loaded installed-package sheets upstream.'
             )),
         ],
     ) -> dict:
-        """Read upstream validation diagnostics for an owned character with a fixed gameSystem.
+        """Read upstream validation diagnostics for a character sheet.
         Use character_get to inspect fields; do not use this as a reliable save gate.
-        v1.4.0 ignores validation failures, so isValid=true does not prove validity;
-        older-version reliability is unknown. Always adds validation_reliable=false and
-        validation_note. Owner-only upstream read; repeating it does not repair or save data.
+        Current CozyVTT validates fixed, flexible, and loaded package sheets (returning 503 if
+        a package is unloaded), while older v1.4.0 servers ignore failures so isValid=true is
+        unproven across unverified servers. Always adds validation_reliable=false and
+        validation_note. Repeating does not repair or save data.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
         diagnostic data. Argument-schema errors are MCP errors."""
         ctx = get_ctx()
@@ -278,8 +294,8 @@ def register(mcp, get_ctx) -> None:
         ] = "",
         source: Annotated[
             str, Field(description=(
-                'srd or custom (case-insensitive); empty chooses both for DND_5E and custom for '
-                'other or flexible campaigns.'
+                'srd or custom (case-insensitive); empty chooses both for FIFTH_EDITION (legacy '
+                'DND_5E) and custom for other, package, or flexible campaigns.'
             )),
         ] = "",
         cr: Annotated[
@@ -303,8 +319,9 @@ def register(mcp, get_ctx) -> None:
     ) -> dict:
         """Search library templates for later placement with token_place_creature.
         Use character_list for campaign character sheets; this does not create either a
-        character or a token. Read-only for campaign members. Explicit srd requires DND_5E;
-        custom works across systems; v1.5.0 restricts creature library reads to the DM. Empty source searches both in DND_5E and custom otherwise.
+        character or a token. Read-only, restricted to the campaign GM upstream. Explicit srd
+        requires FIFTH_EDITION (legacy DND_5E); custom works across all systems and installed
+        packages. Empty source searches both in FIFTH_EDITION and custom otherwise.
         Search, challenge rating and offset are forwarded; limit is capped at 100 without
         local lower-bound validation. Repeating a search leaves the library unchanged.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
@@ -317,11 +334,68 @@ def register(mcp, get_ctx) -> None:
         if source not in {"", "srd", "custom"}:
             raise ValueError("source must be srd, custom, or an empty string")
         if source == "srd":
-            require_system(ctx, (SYSTEM_DND5E,), "SRD creature library (Open5e provides D&D 5e content)")
-        elif not source and ctx.get_system() != SYSTEM_DND5E:
+            require_system(ctx, FIFTH_EDITION_SYSTEMS, "SRD creature library (Open5e provides 5e content)")
+        elif not source and not is_fifth_edition(ctx.get_system()):
             source = "custom"
         if source:
             params["source"] = source
         if cr:
             params["cr"] = cr
         return ctx.client.get(f"/api/campaigns/{ctx.campaign_id}/creatures", params=params)
+
+    @mcp.tool(annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False,
+        idempotentHint=True, openWorldHint=True,
+    ))
+    @wrap
+    def game_system_list() -> dict:
+        """List built-in game systems and enabled installed game system packages.
+        Use campaign_get to see the configured campaign's gameSystem and
+        game_system_definition_get to fetch an installed package's full sheet/creature schema.
+        Read-only for any signed-in user; disabled packages are omitted from this list.
+        Older servers without package support return the unsupported-feature 404 error.
+        Repeating reads leaves server state unchanged.
+        Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
+        diagnostic data. Argument-schema errors are MCP errors."""
+        ctx = get_ctx()
+        return ctx.client.get("/api/game-systems")
+
+    @mcp.tool(annotations=ToolAnnotations(
+        readOnlyHint=True, destructiveHint=False,
+        idempotentHint=True, openWorldHint=True,
+    ))
+    @wrap
+    def game_system_definition_get(
+        system_id: Annotated[
+            str, Field(description=(
+                'Installed game system package ID from game_system_list or campaign_get; '
+                'built-in systems (FIFTH_EDITION, FANTASY_D20, HORROR_D100) have no package '
+                'definition and return 404.'
+            )),
+        ],
+        if_none_match: Annotated[
+            str | None, Field(description=(
+                'Optional ETag or package checksum from an earlier read to request a 304 '
+                'not_modified response when unchanged; bare checksums are quoted automatically.'
+            )),
+        ] = None,
+    ) -> dict:
+        """Read an installed game system package's full JSON definition and checksum.
+        Use game_system_list to discover enabled package IDs and checksums, or character_get
+        to inspect a sheet built on the package. Read-only for signed-in users; disabled
+        packages are readable only by members/owners of campaigns or characters on them and
+        admins. Pass if_none_match to check for updates without re-fetching up to 1 MB of
+        definition JSON (returns {not_modified:true} on HTTP 304). Built-in or unknown IDs
+        return 404. Repeating reads leaves server state unchanged.
+        Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
+        diagnostic data. Argument-schema errors are MCP errors."""
+        headers = {}
+        if if_none_match is not None:
+            if not isinstance(if_none_match, str) or not if_none_match.strip():
+                raise ValueError("if_none_match must be a nonblank string or null")
+            tag = if_none_match.strip()
+            if tag != "*" and not (tag.startswith('"') and tag.endswith('"')) and not tag.startswith("W/"):
+                tag = f'"{tag}"'
+            headers["If-None-Match"] = tag
+        ctx = get_ctx()
+        return ctx.client.get(f"/api/game-systems/{segment(system_id)}/definition", headers=headers or None)

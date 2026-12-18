@@ -93,7 +93,7 @@ def register(mcp, get_ctx):
         Use document_create for inline text, or document_share to link an existing asset.
         Reads the MCP server/container filesystem; client-local paths must be mounted.
         Creates an asset on each accepted call, so retries may duplicate it. Scope controls
-        access: CAMPAIGN requires that campaign's DM; other scope rights are upstream-enforced.
+        access: CAMPAIGN requires that campaign's GM; other scope rights are upstream-enforced.
         The server checks signatures and its size cap (default 50 MiB), with a shared
         upload/create limit of 30/minute/user by default. A 400 is preserved without fallback upload.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional
@@ -157,7 +157,7 @@ def register(mcp, get_ctx):
         """Create a new txt/md document from inline content through REST.
         Use document_upload for PDF or larger local files, and document_update to replace
         existing text. Name and description are trimmed; content preserves whitespace.
-        USER is personal, CAMPAIGN requires its DM, and GLOBAL rights are enforced upstream.
+        USER is personal, CAMPAIGN requires its GM, and GLOBAL rights are enforced upstream.
         Each accepted call creates a separate asset. Content is capped at 900 KiB UTF-8;
         upstream JSON limits also apply. Upload/create share a default 30 requests/minute/user limit.
         Creation does not separately link a personal asset; use document_share for that.
@@ -344,9 +344,10 @@ def register(mcp, get_ctx):
             )),
         ],
     ) -> dict:
-        """Link a shareable document asset into the configured campaign (DM only).
+        """Link a shareable document asset into the configured campaign (GM only).
         Use campaign_document_list to inspect existing links, or document_upload to create
-        an asset first. Upstream validates asset ownership, UUID, and sharing rights.
+        an asset first. Upstream validates asset ownership, UUID, and sharing rights (even
+        admins cannot share another user's private USER document on CozyVTT v1.5.4+).
         Sharing broadens access without copying the asset. Duplicate-link behavior is
         upstream-controlled; do not assume retries are idempotent. Use document_unshare
         to revoke this link, not document_delete, which removes the asset everywhere.
@@ -368,7 +369,7 @@ def register(mcp, get_ctx):
             )),
         ],
     ) -> dict:
-        """Remove one document share link from the configured campaign (DM only).
+        """Remove one document share link from the configured campaign (GM only).
         Inspect campaign_document_list first: shared=false denotes a native document with
         no separate link to revoke. Use document_delete only to delete the asset everywhere.
         This leaves the asset, other links, local downloads, and GLOBAL/native read access
@@ -393,7 +394,7 @@ def register(mcp, get_ctx):
     ) -> dict:
         """Delete a document asset and all of its share links.
         Use document_unshare to remove only one campaign link and document_read to inspect
-        content first. Upstream enforces uploader/DM/admin permissions according to scope.
+        content first. Upstream enforces uploader/GM/admin permissions according to scope.
         Deletion is destructive; local downloaded copies remain. Repeating leaves the asset
         absent but can return a not-found error. This tool does not offer an undo operation.
         Returns {ok:true,data} on success; tool-body failures return {ok:false,error} with optional

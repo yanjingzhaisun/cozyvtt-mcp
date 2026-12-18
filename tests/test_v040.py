@@ -19,13 +19,14 @@ from test_contracts import http_ctx
 
 EXPECTED = {
     "play": set("campaign_get chat_read chat_send dice_roll events_poll map_list map_switch "
-                "map_create map_delete token_add token_move token_hp_update token_place_creature "
-                "token_delete initiative_read initiative_manage session_list session_manage "
-                "session_notes_update creature_search".split()),
+                "map_create map_delete token_add token_move token_hp_update character_temp_hp_set "
+                "token_place_creature token_delete initiative_read initiative_manage session_list "
+                "session_manage session_notes_update creature_search".split()),
     "docs": set("document_upload document_create document_list document_read document_update "
                 "document_share document_unshare document_delete campaign_document_list".split()),
     "roster": set("character_list character_get character_create character_update character_validate "
-                  "character_hitdice_spend character_delete".split()),
+                  "character_hitdice_spend character_delete game_system_list "
+                  "game_system_definition_get".split()),
     "macros": set("saved_roll_list saved_roll_create saved_roll_update saved_roll_delete".split()),
     "admin": {"campaign_transfer_dm"},
 }
@@ -112,7 +113,7 @@ def test_list_toolsets_exits_without_registration(monkeypatch, capsys):
     monkeypatch.setattr(server, "create_server", factory)
     server.main()
     output = capsys.readouterr().out
-    assert "all (41 tools) [default]" in output
+    assert "all (44 tools) [default]" in output
     for name in EXPECTED["all"]:
         assert name in output
     factory.assert_not_called()
